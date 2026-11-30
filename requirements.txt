@@ -1,0 +1,6 @@
+flask>=3.0
+werkzeug>=3.0
+PyJWT>=2.8
+requests>=2.31
+# Only for the browser tests (tests/e2e_*.py):
+# playwright>=1.44
