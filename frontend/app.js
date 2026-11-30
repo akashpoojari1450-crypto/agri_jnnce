@@ -1,8 +1,8 @@
 'use strict';
 /* Core: boot, auth, shell/navigation, live stream, notifications, listings + live bidding. */
 const NAV = {
-  farmer: [['dashboard', '📊', 'dashboard'], ['listings', '🌾', 'my_listings'], ['wallet', '👛', 'wallet'], ['market', '📈', 'market'], ['advisor', '🧪', 'soil_advisor'], ['shop', '🛒', 'shop'], ['rewards', '🎁', 'rewards'], ['assistant', '🤖', 'assistant'], ['profile', '👤', 'profile']],
-  buyer: [['dashboard', '📊', 'dashboard'], ['marketplace', '🏪', 'marketplace'], ['mybids', '⚖️', 'my_bids'], ['wallet', '👛', 'wallet'], ['transactions', '🧾', 'transactions'], ['market', '📈', 'market'], ['assistant', '🤖', 'assistant']],
+  farmer: [['dashboard', '📊', 'dashboard'], ['listings', '🌾', 'my_listings'], ['schemes', '🏛️', 'schemes'], ['wallet', '👛', 'wallet'], ['market', '📈', 'market'], ['advisor', '🧪', 'soil_advisor'], ['shop', '🛒', 'shop'], ['rewards', '🎁', 'rewards'], ['assistant', '🤖', 'assistant'], ['profile', '👤', 'profile']],
+  buyer: [['dashboard', '📊', 'dashboard'], ['nearby', '📍', 'Nearby farmers'], ['marketplace', '🏪', 'marketplace'], ['mybids', '⚖️', 'my_bids'], ['wallet', '👛', 'wallet'], ['advisor', '🧪', 'soil_advisor'], ['transactions', '🧾', 'transactions'], ['market', '📈', 'market'], ['assistant', '🤖', 'assistant']],
   admin: [['overview', '📊', 'dashboard'], ['users', '👥', 'Users'], ['alistings', '🌾', 'Listings'], ['abids', '⚖️', 'Bids'], ['atx', '🧾', 'transactions'], ['aorders', '📦', 'orders']],
 };
 const QUALITY = { A: 'Grade A (premium)', B: 'Grade B (standard)', C: 'Grade C (fair)' };
@@ -18,8 +18,14 @@ async function boot() {
 function setLangAttrs() { document.documentElement.lang = S.lang; document.documentElement.dir = RTL.includes(S.lang) ? 'rtl' : 'ltr'; }
 function startSession() {
   if (S.user.role !== 'admin' && S.user.language && !localStorage.getItem('ac_lang_manual')) S.lang = S.user.language;
-  shell(); connectStream(); refreshUnread();
-  if (S.user.role === 'farmer') startAutoAdvisor();
+  shell();
+  try { connectStream(); } catch (e) { console.warn('stream error', e); }
+  try { refreshUnread(); } catch (e) { console.warn('unread error', e); }
+  try {
+    if (typeof initLiveLocation === 'function') initLiveLocation();
+  } catch (e) {
+    console.warn('location error', e);
+  }
   go(S.user.role === 'admin' ? 'overview' : 'dashboard');
   ensureTranslations();
 }
@@ -86,7 +92,7 @@ function renderAuthBody() {
     const o = S.otp;
     b.innerHTML = !o ? `<form data-submit="otp-request"><div class="field"><label for="mob">${esc(t('mobile'))}</label><input id="mob" name="mobile" inputmode="numeric" maxlength="10" placeholder="9876543210" required autocomplete="tel"></div><button class="btn primary" style="width:100%">${esc(t('get_otp'))}</button></form>`
       : `<form data-submit="otp-verify">
-          <p class="small">OTP sent to <b>${esc(o.mobile)}</b>. ${o.demo ? `<span class="banner info" style="display:inline-block;padding:.2rem .5rem">Demo OTP: <b>${esc(o.demo)}</b> <a href="#" data-act="fill-otp">fill</a></span>` : ''}</p>
+          <p class="small">OTP sent to <b>${esc(o.mobile)}</b>. ${o.demo ? `<span class="banner info" style="display:inline-block;padding:.2rem .5rem">Demo OTP: <b>${esc(o.demo)}</b> <a href="#" data-act="fill-otp">fill</a></span>` : 'Check your SMS inbox.'}</p>
           <div class="field"><label for="otp">${esc(t('otp'))}</label><input id="otp" name="otp" inputmode="numeric" maxlength="6" required autocomplete="one-time-code"></div>
           ${o.is_new ? `<h3>Create your free farmer profile</h3>
             <div class="form2"><div class="field"><label>${esc(t('name'))}</label><input name="name" required maxlength="80"></div>
@@ -94,7 +100,13 @@ function renderAuthBody() {
             <div class="field"><label>${esc(t('farm_size'))}</label><input name="farm_size_acres" type="number" step="0.1" min="0"></div>
             <div class="field"><label>${esc(t('language'))}</label><select name="language">${S.cfg.languages.map((l) => `<option value="${l.code}" ${l.code === S.lang ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div></div>
             <div class="field"><label>${esc(t('crops'))}</label>${cropChecks()}</div>` : ''}
-          <div class="row"><button class="btn primary" style="flex:1">${esc(t('verify'))}</button><button type="button" class="btn ghost" data-act="otp-back">←</button></div></form>`;
+          <div class="row"><button class="btn primary" style="flex:1">${esc(t('verify'))}</button><button type="button" class="btn ghost" data-act="otp-back">←</button></div>
+          <div style="margin-top:.6rem;text-align:center">
+            <button type="button" class="btn sm ghost" id="resendBtn" data-act="otp-resend" disabled>Resend OTP (<span id="resendCountdown">30</span>s)</button>
+          </div>
+        </form>`;
+    // Start resend countdown if otp panel is freshly shown
+    if (o && !o._timerStarted) { o._timerStarted = true; _startResendTimer(); }
   } else if (S.authRole === 'buyer') {
     const reg = S.buyerMode === 'register';
     b.innerHTML = `<div class="seg" style="margin-bottom:.8rem"><label><input type="radio" name="bm" ${!reg ? 'checked' : ''} data-act="buyer-mode" data-v="login"> ${esc(t('login'))}</label><label><input type="radio" name="bm" ${reg ? 'checked' : ''} data-act="buyer-mode" data-v="register"> ${esc(t('register'))}</label></div>` + (reg
@@ -113,8 +125,43 @@ function renderAuthBody() {
 
 ACT['auth-role'] = (el) => { S.authRole = el.dataset.v; S.otp = null; authScreen(); };
 ACT['buyer-mode'] = (el) => { S.buyerMode = el.dataset.v; renderAuthBody(); };
-ACT['otp-back'] = () => { S.otp = null; renderAuthBody(); };
+ACT['otp-back'] = () => { S.otp = null; _clearResendTimer(); renderAuthBody(); };
 ACT['fill-otp'] = () => { const i = $('#otp'); if (i) i.value = S.otp.demo; };
+
+/* ---- Resend OTP: 30-second countdown ---- */
+let _resendTimer = null;
+function _clearResendTimer() { if (_resendTimer) { clearInterval(_resendTimer); _resendTimer = null; } }
+function _startResendTimer() {
+  _clearResendTimer();
+  let secs = 30;
+  const tick = () => {
+    const btn = $('#resendBtn'); const cd = $('#resendCountdown');
+    if (!btn) { _clearResendTimer(); return; }
+    secs--;
+    if (cd) cd.textContent = secs;
+    if (secs <= 0) {
+      _clearResendTimer();
+      btn.disabled = false;
+      btn.textContent = 'Resend OTP';
+    }
+  };
+  _resendTimer = setInterval(tick, 1000);
+}
+ACT['otp-resend'] = async (el) => {
+  el.disabled = true;
+  el.textContent = 'Sending…';
+  try {
+    const r = await api('/auth/farmer/otp', { method: 'POST', body: { mobile: S.otp.mobile } });
+    S.otp = { ...S.otp, demo: r.demo_otp || null, _timerStarted: false };
+    renderAuthBody();
+    toast('OTP resent!', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+    el.disabled = false;
+    el.textContent = 'Resend OTP';
+  }
+};
+
 ACT.demo = async (el) => {
   const k = el.dataset.k;
   try {
@@ -131,12 +178,21 @@ ACT.demo = async (el) => {
 const formData = (f) => { const o = {}; new FormData(f).forEach((v, k) => { if (k !== 'crops') o[k] = v; }); o.crops = $$('input[name=crops]:checked', f).map((c) => c.value); return o; };
 SUB['otp-request'] = async (f) => {
   const mobile = f.mobile.value.trim();
-  try { const r = await api('/auth/farmer/otp', { method: 'POST', body: { mobile } }); S.otp = { mobile, is_new: r.is_new, demo: r.demo_otp }; renderAuthBody(); } catch (e) { toast(e.message, 'err'); }
+  if (!/^[6-9]\d{9}$/.test(mobile)) { toast('Enter a valid 10-digit Indian mobile number starting with 6–9', 'err'); return; }
+  try {
+    const r = await api('/auth/farmer/otp', { method: 'POST', body: { mobile } });
+    S.otp = { mobile, is_new: r.is_new, demo: r.demo_otp || null };
+    renderAuthBody();
+  } catch (e) { toast(e.message, 'err'); }
 };
 SUB['otp-verify'] = async (f) => {
   const d = formData(f); const body = { mobile: S.otp.mobile, otp: d.otp };
   if (S.otp.is_new) body.profile = { name: d.name, district: d.district, farm_size_acres: d.farm_size_acres, language: d.language, crops: d.crops };
-  try { const r = await api('/auth/farmer/verify', { method: 'POST', body }); S.otp = null; setSession(r); if (body.profile) { S.lang = body.profile.language; localStorage.setItem('ac_lang', S.lang); shell(); go('dashboard'); } } catch (e) { toast(e.message, 'err'); }
+  try {
+    const r = await api('/auth/farmer/verify', { method: 'POST', body });
+    S.otp = null; _clearResendTimer(); setSession(r);
+    if (body.profile) { S.lang = body.profile.language; localStorage.setItem('ac_lang', S.lang); shell(); go('dashboard'); }
+  } catch (e) { toast(e.message, 'err'); }
 };
 SUB.login = async (f) => { try { setSession(await api('/auth/login', { method: 'POST', body: formData(f) })); } catch (e) { toast(e.message, 'err'); } };
 SUB['buyer-register'] = async (f) => { try { setSession(await api('/auth/buyer/register', { method: 'POST', body: formData(f) })); } catch (e) { toast(e.message, 'err'); } };
@@ -146,10 +202,17 @@ function shell() {
   setLangAttrs();
   const items = NAV[S.user.role].map(([id, ic, label]) => `<button data-act="nav" data-v="${id}" class="${S.view === id ? 'on' : ''}">${ic} ${esc(t(label))}</button>`).join('');
   $('#app').innerHTML = `<header class="top"><div class="brand"><span class="mark">🌾</span> ${esc(t('app_name'))}</div>${langSelect()}
+    <button class="btn sm" id="headerLocBtn" data-act="open-loc-modal" style="display:flex;align-items:center;gap:.35rem;border-radius:20px;padding:3px 10px;background:rgba(255,255,255,0.15);color:#fff;border:1px solid rgba(255,255,255,0.25);cursor:pointer" title="Click to view or change location">
+      <span id="headerLocDot" style="width:8px;height:8px;border-radius:50%;background:#f59e0b;display:inline-block"></span>
+      <span id="headerLocText">📍 Detecting location…</span>
+    </button>
     <button class="btn sm" data-act="bell" aria-label="${esc(t('notifications'))}">🔔<span class="badge" id="badge" ${S.unread ? '' : 'hidden'}>${S.unread}</span></button>
     <span class="chip-user">${esc(S.user.name)}</span><button class="btn sm" data-act="logout">${esc(t('logout'))}</button></header>
     <nav class="nav">${items}</nav><main id="main" class="main"></main>
     <button class="fab no-print" data-act="fab-mic" aria-label="${esc(t('speak'))}" title="${esc(t('speak'))}">🎤</button>`;
+  try {
+    if (typeof updateHeaderLocationUI === 'function') updateHeaderLocationUI();
+  } catch (e) { console.warn('header loc UI error', e); }
 }
 function go(view) {
   S.view = view;
@@ -179,9 +242,10 @@ async function refreshUnread() {
 }
 ACT.bell = async () => {
   const d = await api('/notifications');
-  modal(`<h2>🔔 ${esc(t('notifications'))}</h2>${d.items.length ? d.items.map((n) => `<div class="card flat" style="margin-bottom:.4rem;${n.is_read ? '' : 'border-color:var(--g600)'}">${esc(n.message)}<div class="small muted">${when(n.created_at)}</div></div>`).join('') : '<p class="muted">Nothing yet.</p>'}`);
+  modal(`<h2>🔔 ${esc(t('notifications'))}</h2>${d.items.length ? d.items.map((n) => `<div class="card flat ${n.ref === 'schemes' ? 'click' : ''}" ${n.ref === 'schemes' ? 'data-act="go-schemes"' : ''} style="margin-bottom:.4rem;${n.is_read ? '' : 'border-color:var(--g600)'}">${esc(n.message)}<div class="small muted">${when(n.created_at)} ${n.ref === 'schemes' ? '· <b style="color:var(--g600)">Tap to view schemes →</b>' : ''}</div></div>`).join('') : '<p class="muted">Nothing yet.</p>'}`);
   await api('/notifications/read', { method: 'POST' }); S.unread = 0; const b = $('#badge'); if (b) b.hidden = true;
 };
+ACT['go-schemes'] = () => { closeTop(); go('schemes'); };
 const softRefresh = debounce(() => { if (REFRESH[S.view]) REFRESH[S.view](); }, 350);
 function connectStream() {
   if (S.es) S.es.close();
@@ -470,11 +534,28 @@ async function farmerDash() {
   const sales = txs.filter((x) => x.status !== 'cancelled');
   $('#main').innerHTML = `<h2>👋 ${esc(S.user.name)}</h2><div class="grid g4">${statCard(ls.length, 'open listings')}${statCard(ls.reduce((a, l) => a + l.bid_count, 0), 'live bids on your crops')}${statCard(inr(sales.reduce((a, x) => a + x.total, 0)), `${sales.length} sales`)}
     <div class="hero"><div class="small">${esc(t('rewards'))}</div><div class="v">🎁 ${rw.points}</div><div class="small">≈ ${inr(rw.value_rs)} off in the shop</div></div></div>
-    <div class="row" style="margin:1rem 0"><button class="btn primary" data-act="new-listing">＋ ${esc(t('new_listing'))}</button><button class="btn" data-act="nav" data-v="market">📈 ${esc(t('market'))}</button><button class="btn" data-act="nav" data-v="assistant">🤖 ${esc(t('assistant'))}</button></div>
+    <div class="card" style="background:linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%);border:1px solid #86efac;margin:1rem 0;border-radius:14px;padding:1rem">
+      <div class="row between" style="align-items:center;gap:1rem;flex-wrap:wrap">
+        <div style="display:flex;align-items:center;gap:.8rem">
+          <span style="font-size:2rem">🏛️</span>
+          <div>
+            <div style="font-weight:700;color:#166534;font-size:1.05rem">Central Crop Insurance (PMFBY) & Govt Schemes Alert</div>
+            <div class="small muted">Subsidized premiums from 1.5% - 2% · PM-KISAN ₹6,000/yr · SMAM machinery subsidies</div>
+          </div>
+        </div>
+        <button class="btn primary sm" data-act="nav" data-v="schemes" style="font-weight:700">Explore Schemes & Calculate Premium →</button>
+      </div>
+    </div>
+    <div class="row" style="margin:1rem 0"><button class="btn primary" data-act="new-listing">＋ ${esc(t('new_listing'))}</button><button class="btn" data-act="nav" data-v="schemes">🏛️ ${esc(t('schemes'))}</button><button class="btn" data-act="nav" data-v="market">📈 ${esc(t('market'))}</button><button class="btn" data-act="nav" data-v="assistant">🤖 ${esc(t('assistant'))}</button></div>
     <div id="soilCard" style="margin-bottom:1rem"></div>
     <div class="grid g2"><div class="stack"><h3>Your open listings</h3>${ls.length ? `<div class="grid g2">${ls.slice(0, 4).map(listingCard).join('')}</div>` : '<div class="card muted">No open listings yet.</div>'}</div>
     <div class="stack">${act}<div class="card"><h3>Market snapshot</h3>${[...ov.filter((o) => (S.user.crops || '').includes(o.crop)), ...ov.filter((o) => !(S.user.crops || '').includes(o.crop))].slice(0, 4).map((o) => `<div class="row between small" style="padding:.25rem 0"><span>${CROP_ICON[o.crop]} ${esc(cropName(o.crop))}</span><span><b>${inr(o.price)}</b> <span class="${o.change_7d_pct >= 0 ? 'up' : 'down'}">${sign(o.change_7d_pct)}</span></span></div>`).join('')}</div></div></div>`;
 }
 REFRESH.dashboard = () => V.dashboard();
 const _farmerDash = farmerDash;
-farmerDash = async function () { await _farmerDash(); if (typeof paintAdvisor === 'function') paintAdvisor(); };
+farmerDash = async function () {
+  await _farmerDash();
+  if (typeof paintAdvisor === 'function') {
+    try { await paintAdvisor(); } catch (e) { console.warn('paintAdvisor error', e); }
+  }
+};

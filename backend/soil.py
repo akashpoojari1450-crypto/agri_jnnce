@@ -519,3 +519,308 @@ def diagnose(ratios, image_b64, crop, ph, pixels=None):
             advice += f" Your soil pH ({ph:.1f}) is outside the comfortable range, so fix pH first or the fertiliser will be wasted."
     return {"label": label, "title": title, "crop": crop_found, "confidence": round(conf, 2), "reason": reason, "advice": advice, "engine": engine,
             "fertilizers": fert_cards(pairs)}
+
+
+# ------------------------------------------------------------------ Soil Types & Comprehensive pH Analysis
+SOIL_TYPES = {
+    "Red sandy loam": {
+        "name": "Red sandy loam (Kempu mannu)",
+        "features": "Well-drained, porous, low organic carbon and nitrogen, prone to phosphorus fixation and leaching.",
+        "best_practice": "Apply 5-10 tonnes/ha well-decomposed FYM/compost. Split nitrogen into 2-3 top dressings to prevent leaching. If pH < 5.8, apply agricultural lime."
+    },
+    "Black clayey soil": {
+        "name": "Black clayey soil (Kari mannu / Regur)",
+        "features": "High clay content, swells when wet, cracks when dry, high moisture retention. Tends toward neutral to alkaline pH (7.2-8.5).",
+        "best_practice": "Ensure field surface drainage to avoid waterlogging. Use green manuring (Dhaincha/Sunn hemp). If pH > 7.8, apply gypsum to improve soil aggregation."
+    },
+    "Alluvial soil": {
+        "name": "Alluvial soil (Gelu mannu)",
+        "features": "Deep, fertile loam formed by river deposits. Balanced pH (6.5-7.5) with good cation exchange capacity.",
+        "best_practice": "Follow balanced NPK application according to soil test targets. Incorporate crop residues to sustain organic carbon."
+    },
+    "Laterite soil": {
+        "name": "Laterite soil (Western Ghats / Heavy rainfall)",
+        "features": "Intensely leached, acidic (pH 4.5-5.5), deficient in lime, phosphorus, magnesium and nitrogen.",
+        "best_practice": "Broadcast agricultural lime (CaCO3) or dolomite powder 3-4 weeks before sowing. Use rock phosphate instead of water-soluble phosphates."
+    },
+    "Coastal sandy soil": {
+        "name": "Coastal sandy soil",
+        "features": "Coarse sand, very low nutrient holding capacity, high water infiltration rate, vulnerable to salinity.",
+        "best_practice": "Heavy organic mulching, vermicompost, coir pith application, and frequent fertigation in small doses."
+    }
+}
+
+
+def analyze_soil(ph, crop="Rice", soil_type="Red sandy loam"):
+    if crop not in CROP_PH:
+        crop = "Rice"
+    if soil_type not in SOIL_TYPES:
+        soil_type = "Red sandy loam"
+
+    hlo, olo, ohi, hhi, basal = CROP_PH[crop]
+    st_info = SOIL_TYPES[soil_type]
+
+    # Calculate fit score (0-100%)
+    if olo <= ph <= ohi:
+        fit = 100
+        status_code = "optimal"
+        status_label = "Neutral / Optimal for Crop"
+    elif ph < olo:
+        fit = max(10, round(100 * (ph - hlo) / max(0.1, olo - hlo))) if ph >= hlo else 5
+        status_code = "acidic"
+        status_label = "Strongly Acidic" if ph < 5.5 else "Moderately Acidic"
+    else:
+        fit = max(10, round(100 * (hhi - ph) / max(0.1, hhi - ohi))) if ph <= hhi else 5
+        status_code = "alkaline"
+        status_label = "Strongly Alkaline" if ph > 8.2 else "Moderately Alkaline"
+
+    # Soil health interpretation
+    if status_code == "optimal":
+        interp = (f"Soil pH {ph:.1f} is within the ideal range ({olo}–{ohi}) for {crop} in {soil_type}. "
+                  f"Nutrient uptake for nitrogen, phosphorus, and potassium is highly efficient.")
+    elif status_code == "acidic":
+        interp = (f"Soil pH {ph:.1f} is acidic (below optimal {olo} for {crop}). "
+                  f"In acidic conditions, phosphorus gets locked with iron/aluminum, and beneficial soil bacteria activity slows down.")
+    else:
+        interp = (f"Soil pH {ph:.1f} is alkaline (above optimal {ohi} for {crop}). "
+                  f"Alkaline soils limit availability of essential micronutrients like Iron, Zinc, and Manganese, causing yellowing.")
+
+    # Soil management practices
+    practices = [
+        f"Soil Type Specific: {st_info['best_practice']}",
+        "Add well-decomposed organic manure (FYM or Vermicompost) to build soil microbial buffer and moisture retention.",
+    ]
+    if status_code == "acidic":
+        practices.append("Apply agricultural lime (calcium carbonate) or dolomite powder 3–4 weeks before planting to raise pH gradually.")
+        practices.append("Avoid over-applying acidifying fertilizers like Ammonium Sulphate.")
+    elif status_code == "alkaline":
+        practices.append("Apply agricultural gypsum to replace excess sodium on clay particles and improve soil drainage.")
+        practices.append("Incorporate green manure crops (Dhaincha or Sunn hemp) to release natural carbonic and organic acids.")
+    else:
+        practices.append("Maintain balanced crop rotation with legumes (pulses) to fix atmospheric nitrogen naturally.")
+
+    # Amendments
+    amendments = []
+    if status_code == "acidic":
+        amendments.append({
+            "name": "Agricultural Lime (Calcium Carbonate)",
+            "purpose": "Raises soil pH toward 6.0–6.5 and neutralizes toxic free aluminum.",
+            "why": "Restores phosphorus availability and provides soluble calcium for root growth."
+        })
+        amendments.append({
+            "name": "Dolomite Powder",
+            "purpose": "Supplies both Calcium and Magnesium while correcting soil acidity.",
+            "why": "Prevents magnesium deficiency common in weathered red and laterite soils."
+        })
+        amendments.append({
+            "name": "FYM / Well-rotted Farm Compost",
+            "purpose": "Buffers soil pH and enhances microbial activity.",
+            "why": "Increases cation exchange capacity and water holding capacity."
+        })
+    elif status_code == "alkaline":
+        amendments.append({
+            "name": "Agricultural Gypsum (Calcium Sulphate)",
+            "purpose": "Replaces sodium ions on soil particles and improves water infiltration.",
+            "why": "Supplies soluble calcium and sulphur without increasing soil pH further."
+        })
+        amendments.append({
+            "name": "Elemental Sulphur",
+            "purpose": "Biological oxidation by Thiobacillus bacteria lowers soil pH.",
+            "why": "Helps unlock phosphorus and zinc fixed in high-pH calcareous soils."
+        })
+        amendments.append({
+            "name": "Organic Compost / Humic Acid",
+            "purpose": "Releases organic acids that buffer alkalinity and chelate micronutrients.",
+            "why": "Improves soil structure and prevents soil surface crusting."
+        })
+    else:
+        amendments.append({
+            "name": "Farmyard Manure / Vermicompost",
+            "purpose": "Maintains optimal soil structure and nutrient buffer.",
+            "why": "Keeps soil pH stable in the sweet spot for maximum yield."
+        })
+
+    # Recommended Fertilizers
+    crop_ferts = []
+    for f_name in basal:
+        if f_name in FERT:
+            nutrient, use = FERT[f_name]
+            crop_ferts.append({"name": f_name, "nutrient": nutrient, "role": use, "timing": "Basal application at sowing / transplanting"})
+    if status_code == "alkaline":
+        crop_ferts.append({"name": "Zinc sulphate", "nutrient": "Zinc (Zn 21%)", "role": "Interveinal yellowing prevention common in alkaline soils", "timing": "Soil or foliar spray"})
+        crop_ferts.append({"name": "Ferrous sulphate", "nutrient": "Iron (Fe 19%)", "role": "Prevents iron chlorosis in high pH soils", "timing": "Foliar application"})
+
+    return {
+        "ph": round(ph, 1),
+        "crop": crop,
+        "soil_type": soil_type,
+        "soil_type_info": st_info,
+        "status_code": status_code,
+        "status_label": status_label,
+        "optimal_ph_range": [olo, ohi],
+        "hard_ph_range": [hlo, hhi],
+        "fit_percentage": fit,
+        "interpretation": interp,
+        "management_practices": practices,
+        "recommended_amendments": amendments,
+        "crop_fertilizers": crop_ferts,
+        "disclaimer": "⚠️ Notice: Recommendations are preliminary agronomic guidelines. Soil amendments and exact application quantities must be confirmed with an official laboratory soil test or your local Krishi Vigyan Kendra (KVK) / Agricultural Officer."
+    }
+
+
+def curated_online_products(ph=None, crop=None, category=None):
+    from urllib.parse import quote_plus
+    products = [
+        # Soil Testing & pH Equipment
+        {
+            "id": "p1",
+            "title": "Digital Soil pH & Moisture 3-in-1 Direct Soil Tester",
+            "category": "Soil Testing Equipment",
+            "cat_key": "testing",
+            "description": "Direct insertion electrode meter for measuring soil pH (3.5 - 9.0) and soil moisture level without batteries.",
+            "price": "₹699",
+            "price_num": 699,
+            "shop": "Amazon.in",
+            "url": "https://www.amazon.in/s?k=" + quote_plus("digital soil ph tester meter"),
+            "image": "https://images.unsplash.com/photo-1585314062340-f1a5a7c9328d?w=300&auto=format&fit=crop&q=80",
+            "rating": 4.2
+        },
+        {
+            "id": "p2",
+            "title": "PUSA Digital Soil Testing Mini Kit (pH, N, P, K)",
+            "category": "Soil Testing Equipment",
+            "cat_key": "testing",
+            "description": "Govt ICAR-approved testing kit with chemical reagents to test soil reaction (pH), electrical conductivity, and primary nutrients.",
+            "price": "₹1,850",
+            "price_num": 1850,
+            "shop": "IndiaMART",
+            "url": "https://dir.indiamart.com/search.mp?ss=" + quote_plus("pusa soil testing kit"),
+            "image": "https://images.unsplash.com/photo-1581093458791-9f3c3900df4b?w=300&auto=format&fit=crop&q=80",
+            "rating": 4.5
+        },
+        # Soil Amendments
+        {
+            "id": "p3",
+            "title": "Agricultural Grade Calcium Carbonate Lime Powder 25kg",
+            "category": "Soil Amendments",
+            "cat_key": "amendments",
+            "description": "High purity agricultural lime to neutralize soil acidity, supply essential calcium, and unlock fixed phosphorus.",
+            "price": "₹450",
+            "price_num": 450,
+            "shop": "BigHaat",
+            "url": "https://www.bighaat.com/search?q=" + quote_plus("agricultural lime soil conditioner"),
+            "image": "https://images.unsplash.com/photo-1592417817098-8f3d69109853?w=300&auto=format&fit=crop&q=80",
+            "rating": 4.6
+        },
+        {
+            "id": "p4",
+            "title": "Natural Agricultural Gypsum (Calcium Sulphate) 50kg",
+            "category": "Soil Amendments",
+            "cat_key": "amendments",
+            "description": "Essential conditioner for alkaline and sodic clay soils. Displaces excess sodium and provides soluble calcium and sulphur.",
+            "price": "₹580",
+            "price_num": 580,
+            "shop": "IndiaMART",
+            "url": "https://dir.indiamart.com/search.mp?ss=" + quote_plus("agricultural gypsum 50kg bag"),
+            "image": "https://images.unsplash.com/photo-1628352081506-83c43123ed6d?w=300&auto=format&fit=crop&q=80",
+            "rating": 4.4
+        },
+        {
+            "id": "p5",
+            "title": "Dolomite Magnesium-Calcium Soil Neutralizer 25kg",
+            "category": "Soil Amendments",
+            "cat_key": "amendments",
+            "description": "Finely ground dolomite rock powder for acidic red and laterite soils. Supplies both magnesium and calcium.",
+            "price": "₹490",
+            "price_num": 490,
+            "shop": "BigHaat",
+            "url": "https://www.bighaat.com/search?q=" + quote_plus("dolomite powder agriculture"),
+            "image": "https://images.unsplash.com/photo-1592417817098-8f3d69109853?w=300&auto=format&fit=crop&q=80",
+            "rating": 4.3
+        },
+        # Crop-Specific Fertilizers
+        {
+            "id": "p6",
+            "title": "IFFCO NPK 19:19:19 100% Water Soluble Fertilizer 1kg",
+            "category": "Crop Fertilizers",
+            "cat_key": "fertilizers",
+            "description": "Balanced high-purity fertilizer for foliar spray and drip fertigation. Suitable for vegetables, paddy, and horticultural crops.",
+            "price": "₹185",
+            "price_num": 185,
+            "shop": "BigHaat",
+            "url": "https://www.bighaat.com/search?q=" + quote_plus("IFFCO 19 19 19 water soluble"),
+            "image": "https://images.unsplash.com/photo-1628352081506-83c43123ed6d?w=300&auto=format&fit=crop&q=80",
+            "rating": 4.8
+        },
+        {
+            "id": "p7",
+            "title": "Zinc Sulphate Heptahydrate (Zn 21%) Agricultural Grade 5kg",
+            "category": "Crop Fertilizers",
+            "cat_key": "fertilizers",
+            "description": "Essential micronutrient for preventing Khaira disease in paddy and interveinal chlorosis in maize, tomato, and cotton.",
+            "price": "₹340",
+            "price_num": 340,
+            "shop": "Amazon.in",
+            "url": "https://www.amazon.in/s?k=" + quote_plus("zinc sulphate 21 agriculture"),
+            "image": "https://images.unsplash.com/photo-1628352081506-83c43123ed6d?w=300&auto=format&fit=crop&q=80",
+            "rating": 4.5
+        },
+        {
+            "id": "p8",
+            "title": "Mahadhan Calcium Nitrate Horticultural Grade 10kg",
+            "category": "Crop Fertilizers",
+            "cat_key": "fertilizers",
+            "description": "Water-soluble calcium and nitrate nitrogen to strengthen cell walls and prevent blossom-end rot in tomato and capsicum.",
+            "price": "₹620",
+            "price_num": 620,
+            "shop": "BigHaat",
+            "url": "https://www.bighaat.com/search?q=" + quote_plus("calcium nitrate agriculture 10kg"),
+            "image": "https://images.unsplash.com/photo-1592841200221-a6898f307baa?w=300&auto=format&fit=crop&q=80",
+            "rating": 4.7
+        },
+        # Organic Soil Improvement Products
+        {
+            "id": "p9",
+            "title": "Pure Cold-Pressed Neem Cake Powder Organic Fertilizer 25kg",
+            "category": "Organic Soil Improvers",
+            "cat_key": "organic",
+            "description": "Natural soil conditioner and nematicide. Enriches soil with organic nitrogen and protects roots from termites and grubs.",
+            "price": "₹750",
+            "price_num": 750,
+            "shop": "Amazon.in",
+            "url": "https://www.amazon.in/s?k=" + quote_plus("pure neem cake powder 25kg"),
+            "image": "https://images.unsplash.com/photo-1592417817098-8f3d69109853?w=300&auto=format&fit=crop&q=80",
+            "rating": 4.6
+        },
+        {
+            "id": "p10",
+            "title": "Bio-Enriched Organic Vermicompost 50kg Bag",
+            "category": "Organic Soil Improvers",
+            "cat_key": "organic",
+            "description": "Rich in earthworm castings, beneficial mycorrhiza, and humic substances. Improves aeration, porosity, and microbial life.",
+            "price": "₹650",
+            "price_num": 650,
+            "shop": "IndiaMART",
+            "url": "https://dir.indiamart.com/search.mp?ss=" + quote_plus("organic vermicompost 50kg"),
+            "image": "https://images.unsplash.com/photo-1585314062340-f1a5a7c9328d?w=300&auto=format&fit=crop&q=80",
+            "rating": 4.7
+        },
+        {
+            "id": "p11",
+            "title": "Humic Acid 98% Potassium Humate Soil Activator 1kg",
+            "category": "Organic Soil Improvers",
+            "cat_key": "organic",
+            "description": "Concentrated bio-stimulant that enhances nutrient absorption, stimulates root elongation, and buffers soil salinity.",
+            "price": "₹390",
+            "price_num": 390,
+            "shop": "BigHaat",
+            "url": "https://www.bighaat.com/search?q=" + quote_plus("humic acid 98 potassium humate"),
+            "image": "https://images.unsplash.com/photo-1592417817098-8f3d69109853?w=300&auto=format&fit=crop&q=80",
+            "rating": 4.5
+        }
+    ]
+
+    if category and category != "all":
+        products = [p for p in products if p["cat_key"] == category or category.lower() in p["category"].lower()]
+    return products
+

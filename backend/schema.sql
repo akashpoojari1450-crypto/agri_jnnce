@@ -23,10 +23,13 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE TABLE IF NOT EXISTS otps (
-  mobile TEXT PRIMARY KEY,
-  code_hash TEXT NOT NULL,
-  expires_at INTEGER NOT NULL,
-  attempts INTEGER DEFAULT 0
+  mobile        TEXT PRIMARY KEY,
+  code_hash     TEXT NOT NULL,
+  expires_at    INTEGER NOT NULL,
+  attempts      INTEGER DEFAULT 0,
+  sent_count    INTEGER DEFAULT 1,       -- # OTPs sent in current 10-min window
+  window_start  INTEGER DEFAULT 0,       -- epoch of the start of the current rate-limit window
+  last_sent_at  INTEGER DEFAULT 0        -- epoch of most-recent OTP send (30-sec cooldown)
 );
 
 CREATE TABLE IF NOT EXISTS listings (

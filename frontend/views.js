@@ -327,6 +327,254 @@ V.transactions = async () => {
     [farmer ? t('buyer') : t('farmer'), (x) => esc(farmer ? x.buyer_org || x.buyer_name : x.farmer_name)], [t('total'), (x) => `<b>${inr(x.total)}</b>`], [t('status'), (x) => steps(x.status)], ['', acts]], txs, 'No transactions yet.')}</div>`;
 };
 REFRESH.transactions = () => V.transactions();
+
+/* ------------------------------------------------------------------ Nearby Farmer Recommendation */
+V.nearby = async () => {
+  S.nearbyState = S.nearbyState || {
+    lat: 12.97,
+    lng: 77.59,
+    locationName: 'Bengaluru (Default)',
+    crops: ['Tomato'],
+    qty: 10,
+    unit: 'quintal',
+    radius: 100
+  };
+
+  const st = S.nearbyState;
+  const cropsList = ['Rice', 'Wheat', 'Tomato', 'Onion', 'Cotton', 'Sugarcane', 'Maize', 'Potato'];
+
+  $('#main').innerHTML = `
+    <div class="row between" style="align-items:center;margin-bottom:1rem">
+      <h2 style="margin:0">📍 Find Nearby Farmers</h2>
+      <span class="pill blue">Location-Based AI Matching</span>
+    </div>
+
+    <!-- Geolocation Permission & Location Bar -->
+    <div class="card" style="border-left:4px solid #16a34a;margin-bottom:1.2rem;background:#f8fcf9">
+      <div class="row between" style="align-items:center;flex-wrap:wrap;gap:1rem">
+        <div>
+          <div class="small muted" style="font-weight:600">YOUR CURRENT BUYER LOCATION</div>
+          <div style="font-size:1.15rem;font-weight:700;color:#0f5132" id="buyerLocText">
+            📍 ${esc(st.locationName)} (${st.lat.toFixed(2)}, ${st.lng.toFixed(2)})
+          </div>
+        </div>
+        <div class="row" style="gap:.6rem">
+          <button class="btn" id="btnDetectGPS" style="background:#16a34a;color:#fff;border:none">
+            📡 Use Live GPS
+          </button>
+          <select id="selManualDistrict" class="input" style="width:auto">
+            <option value="">Select District Manually...</option>
+            <option value="12.97,77.59,Bengaluru">Bengaluru</option>
+            <option value="12.30,76.64,Mysuru">Mysuru</option>
+            <option value="13.93,75.57,Shivamogga">Shivamogga</option>
+            <option value="14.47,75.92,Davanagere">Davanagere</option>
+            <option value="12.52,76.90,Mandya">Mandya</option>
+            <option value="15.85,74.50,Belagavi">Belagavi</option>
+            <option value="15.36,75.12,Hubballi">Hubballi</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- Crop Requirement & Search Form -->
+    <div class="card" style="margin-bottom:1.5rem">
+      <h3 style="margin-top:0">🌾 Select Your Crop Requirements</h3>
+      <form id="nearbyForm">
+        <div class="form2">
+          <!-- Crop Multi-Select -->
+          <div class="field">
+            <label>Required Crops (Select one or more)</label>
+            <div style="display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.3rem">
+              ${cropsList.map(c => `
+                <label class="pill" style="cursor:pointer;user-select:none;padding:6px 14px">
+                  <input type="checkbox" name="req_crops" value="${c}" ${st.crops.includes(c) ? 'checked' : ''} style="margin-right:4px">
+                  ${c}
+                </label>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- Quantity & Unit -->
+          <div class="field">
+            <label>Required Quantity</label>
+            <div class="row" style="gap:.5rem">
+              <input type="number" id="reqQty" value="${st.qty}" min="0.1" step="0.1" required style="flex:2">
+              <select id="reqUnit" style="flex:1">
+                <option value="quintal" ${st.unit === 'quintal' ? 'selected' : ''}>Quintals (100 kg)</option>
+                <option value="kg" ${st.unit === 'kg' ? 'selected' : ''}>Kilograms (kg)</option>
+                <option value="tonne" ${st.unit === 'tonne' ? 'selected' : ''}>Tonnes (1000 kg)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Search Radius Chips -->
+        <div class="row between" style="align-items:center;margin-top:1rem;flex-wrap:wrap;gap:1rem">
+          <div class="row" style="align-items:center;gap:.6rem">
+            <span class="small muted" style="font-weight:600">Search Radius:</span>
+            ${[10, 25, 50, 100].map(r => `
+              <label class="pill ${st.radius === r ? 'blue' : ''}" style="cursor:pointer">
+                <input type="radio" name="radius_km" value="${r}" ${st.radius === r ? 'checked' : ''} style="display:none">
+                ${r} km
+              </label>
+            `).join('')}
+          </div>
+          <button type="submit" class="btn primary" style="padding:.7rem 2rem;font-weight:700">
+            🔍 Find Nearby Farmers
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Results Section -->
+    <div id="nearbyResults">
+      <div class="card center muted">Tap "Find Nearby Farmers" to discover verified farmers near you.</div>
+    </div>
+  `;
+
+  $('#btnDetectGPS').onclick = () => {
+    if (!navigator.geolocation) return toast('Geolocation is not supported by your browser', 'err');
+    $('#btnDetectGPS').textContent = '📡 Detecting...';
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        st.lat = pos.coords.latitude;
+        st.lng = pos.coords.longitude;
+        st.locationName = 'Live GPS Coordinates';
+        $('#buyerLocText').textContent = `📍 Live GPS (${st.lat.toFixed(2)}, ${st.lng.toFixed(2)})`;
+        $('#btnDetectGPS').textContent = '📡 GPS Active ✔';
+        toast('Location updated via GPS', 'ok');
+      },
+      (err) => {
+        $('#btnDetectGPS').textContent = '📡 Use Live GPS';
+        toast('GPS permission denied. Please select your district from dropdown.', 'warn');
+      },
+      { timeout: 10000 }
+    );
+  };
+
+  $('#selManualDistrict').onchange = (e) => {
+    if (!e.target.value) return;
+    const [lat, lng, name] = e.target.value.split(',');
+    st.lat = parseFloat(lat);
+    st.lng = parseFloat(lng);
+    st.locationName = name;
+    $('#buyerLocText').textContent = `📍 ${name} (${st.lat.toFixed(2)}, ${st.lng.toFixed(2)})`;
+    toast(`Location set to ${name}`, 'ok');
+  };
+
+  $$('input[name=radius_km]').forEach(radio => {
+    radio.onchange = (e) => {
+      st.radius = parseInt(e.target.value);
+      $$('input[name=radius_km]').forEach(r => r.parentElement.classList.toggle('blue', r.checked));
+    };
+  });
+
+  const fetchNearby = async () => {
+    const selectedCrops = Array.from($$('input[name=req_crops]:checked')).map(c => c.value);
+    const qty = parseFloat($('#reqQty').value) || 1;
+    const unit = $('#reqUnit').value;
+
+    if (!selectedCrops.length) return toast('Please select at least one crop', 'warn');
+
+    $('#nearbyResults').innerHTML = '<div class="card center"><p class="loading">Finding suitable farmers nearby…</p></div>';
+
+    try {
+      const query = new URLSearchParams({
+        buyer_latitude: st.lat,
+        buyer_longitude: st.lng,
+        crops: selectedCrops.join(','),
+        quantity: qty,
+        unit: unit,
+        radius_km: st.radius
+      });
+
+      const data = await api(`/buyers/recommendations?${query}`);
+      renderNearbyCards(data.farmers);
+    } catch (err) {
+      $('#nearbyResults').innerHTML = `<div class="banner err">${esc(err.message)}</div>`;
+    }
+  };
+
+  $('#nearbyForm').onsubmit = (e) => {
+    e.preventDefault();
+    fetchNearby();
+  };
+
+  fetchNearby();
+};
+
+function renderNearbyCards(farmers) {
+  const container = $('#nearbyResults');
+  if (!farmers || !farmers.length) {
+    container.innerHTML = `
+      <div class="card center muted" style="padding:2rem">
+        <h3>🌾 No Nearby Farmers Found</h3>
+        <p class="small">No farmers within your selected radius have this exact quantity available. Try expanding your search radius to 50 km or 100 km.</p>
+      </div>`;
+    return;
+  }
+
+  container.innerHTML = `
+    <div class="row between" style="align-items:center;margin-bottom:.8rem">
+      <h3 style="margin:0">Recommended Farmers (${farmers.length} Matches)</h3>
+      <span class="small muted">Ranked by Distance, Stock & Verification</span>
+    </div>
+    <div class="grid g2" style="gap:1.2rem">
+      ${farmers.map(f => `
+        <div class="card" style="border-radius:18px;position:relative;overflow:hidden;border:1px solid #d1fae5;box-shadow:0 6px 18px rgba(0,0,0,0.04)">
+          <div style="position:absolute;top:12px;right:14px;background:#e8f5e9;color:#166534;font-size:.78rem;font-weight:700;padding:4px 10px;border-radius:20px;border:1px solid #bbf7d0">
+            ★ ${f.match_score}% Match
+          </div>
+
+          <div class="row" style="gap:1rem;align-items:center;margin-bottom:.8rem">
+            <div style="width:54px;height:54px;border-radius:50%;background:#dcfce7;border:2px solid #86efac;display:flex;align-items:center;justify-content:center;font-size:1.6rem">
+              👨‍🌾
+            </div>
+            <div>
+              <div style="font-weight:700;font-size:1.15rem;display:flex;align-items:center;gap:.4rem">
+                ${esc(f.farmer_name)}
+                ${f.verified ? '<span title="Verified Farmer" style="color:#0284c7;font-size:1rem">✓</span>' : ''}
+              </div>
+              <div class="small muted">
+                📍 ${esc(f.village)}, ${esc(f.district)} · <b>${f.distance_km} km away</b>
+              </div>
+            </div>
+          </div>
+
+          <div style="background:#f9fafb;border-radius:12px;padding:.8rem;margin-bottom:.9rem">
+            <div class="row between" style="margin-bottom:.4rem">
+              <span><b>${CROP_ICON[f.crop] || '🌾'} ${esc(f.crop)}</b> <span class="muted small">(${esc(f.variety)})</span></span>
+              <span class="pill">${esc(f.quality)} Grade</span>
+            </div>
+            <div class="row between small" style="color:#374151">
+              <span>Available Stock: <b>${f.available_qty_qtl} qtl (${f.available_qty_kg} kg)</b></span>
+              <span style="font-size:1.05rem;font-weight:800;color:#16a34a">₹${f.price_per_kg}/kg</span>
+            </div>
+          </div>
+
+          <div class="row between small" style="margin-bottom:1rem;color:#4b5563">
+            <span>⭐ <b>${f.rating}</b> (${f.reviews_count} reviews)</span>
+            <span>${f.phone_visible ? `📞 ${esc(f.phone)}` : '<span class="muted">🔒 Phone Confidential</span>'}</span>
+          </div>
+
+          <div class="row" style="gap:.5rem;flex-wrap:wrap">
+            ${f.phone_visible ? `
+              <a href="tel:${esc(f.phone)}" class="btn" style="flex:1;text-align:center;background:#f0fdf4;color:#166534;border:1px solid #bbf7d0;font-weight:600;text-decoration:none">
+                📞 Call Farmer
+              </a>
+            ` : ''}
+            <button class="btn" style="flex:1" onclick="toast('Enquiry sent to ${esc(f.farmer_name)}!', 'reward')">
+              💬 Send Enquiry
+            </button>
+            <button class="btn primary" style="flex:1;font-weight:700" data-act="open-listing" data-id="${f.listing_id}">
+              ⚖️ Place Bid
+            </button>
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
 ACT.txs = async (el) => { try { await api(`/transactions/${el.dataset.id}/status`, { method: 'POST', body: { status: el.dataset.s } }); toast('Updated', 'reward'); V.transactions(); } catch (e) { toast(e.message, 'err'); } };
 ACT.txcancel = async (el) => {
   if (!(await confirmBox('Cancel this order? The buyer is refunded to their wallet and the sale reward points are reversed.', 'Cancel & refund'))) return;
@@ -544,3 +792,228 @@ SUB['shop-search'] = async (f) => {
     box.className = ''; box.innerHTML = `<div class="small muted">Results for “${esc(q)}” · prices and stock are set by each shop</div>${items}<div class="row" style="gap:.4rem;flex-wrap:wrap;margin-top:.7rem"><span class="small muted">Search on:</span> ${links}</div>`;
   } catch (e) { box.innerHTML = `<span class="down">${esc(e.message || 'Search failed')}</span>`; }
 };
+
+/* ------------------------------------------------------------------ Government Schemes & Crop Insurance */
+V.schemes = async () => {
+  S.schemeState = S.schemeState || {
+    category: 'all',
+    crop: (S.user && S.user.crops ? S.user.crops.split(',')[0].trim() : '') || 'Rice',
+    acres: (S.user && S.user.farm_size_acres) ? Math.max(0.5, S.user.farm_size_acres) : 2.0
+  };
+  const st = S.schemeState;
+  const m = $('#main');
+  m.innerHTML = '<p class="loading">Loading government schemes & insurance details…</p>';
+
+  try {
+    const data = await api(`/schemes?crop=${encodeURIComponent(st.crop)}&acres=${st.acres}&category=${st.category}`);
+    renderSchemesView(data);
+  } catch (err) {
+    m.innerHTML = `<div class="banner err">${esc(err.message)}</div>`;
+  }
+};
+
+function renderSchemesView(data) {
+  const st = S.schemeState;
+  const calc = data.insurance_calc;
+  const schemes = data.schemes || [];
+  const helplines = data.helplines || [];
+
+  const categories = [
+    { id: 'all', label: 'All Schemes', icon: '🏛️' },
+    { id: 'insurance', label: 'Crop Insurance', icon: '🛡️' },
+    { id: 'financial', label: 'Income & Loans (DBT)', icon: '💰' },
+    { id: 'machinery', label: 'Machinery & Equipment', icon: '🚜' },
+    { id: 'irrigation', label: 'Irrigation & Soil', icon: '💧' },
+  ];
+
+  const cropOptions = Object.keys(data.insurance_rates || {}).map((c) =>
+    `<option value="${c}" ${c === st.crop ? 'selected' : ''}>${CROP_ICON[c] || '🌾'} ${cropName(c)} (${data.insurance_rates[c].season} · ${data.insurance_rates[c].rate_pct}% premium)</option>`
+  ).join('');
+
+  $('#main').innerHTML = `
+    <div class="row between" style="align-items:flex-start;flex-wrap:wrap;gap:1rem;margin-bottom:1rem">
+      <div>
+        <h2 style="margin:0 0 .3rem">🏛️ Central Government Schemes & Crop Insurance</h2>
+        <div class="muted small">Official welfare initiatives, subsidies, and Pradhan Mantri Fasal Bima Yojana (PMFBY) insurance coverage for Indian farmers.</div>
+      </div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+        <a href="https://pmfby.gov.in" target="_blank" rel="noopener noreferrer" class="btn primary sm" style="text-decoration:none">
+          🛡️ PMFBY Portal ↗
+        </a>
+        <a href="https://pmkisan.gov.in" target="_blank" rel="noopener noreferrer" class="btn sm" style="text-decoration:none">
+          💰 PM-KISAN Portal ↗
+        </a>
+      </div>
+    </div>
+
+    <!-- Official 24x7 Emergency Helplines -->
+    <div class="grid g3" style="gap:.8rem;margin-bottom:1.2rem">
+      ${helplines.map((h) => `
+        <div class="card" style="margin:0;padding:.85rem 1rem;background:#f8fafc;border-left:4px solid #16a34a;border-radius:12px">
+          <div style="font-weight:700;font-size:.9rem;color:#0f172a">${esc(h.name)}</div>
+          <div style="font-size:1.15rem;font-weight:800;color:#15803d;margin:.25rem 0">
+            <a href="tel:${esc(h.phone.replace(/[^0-9]/g, ''))}" style="color:inherit;text-decoration:none">📞 ${esc(h.phone)}</a>
+          </div>
+          <div class="small muted">${esc(h.note)}</div>
+        </div>
+      `).join('')}
+    </div>
+
+    <!-- Interactive PMFBY Central Crop Insurance Premium Calculator -->
+    <div class="card" style="background:linear-gradient(135deg, #052312 0%, #155724 60%, #0d3819 100%);color:#fff;border-radius:18px;padding:1.4rem;margin-bottom:1.5rem;box-shadow:0 8px 24px rgba(21,87,36,0.18)">
+      <div class="row between" style="align-items:center;margin-bottom:.8rem;flex-wrap:wrap;gap:.5rem">
+        <div style="display:flex;align-items:center;gap:.6rem">
+          <span style="font-size:1.8rem">🛡️</span>
+          <div>
+            <h3 style="margin:0;color:#fff;font-size:1.25rem">PMFBY Central Crop Insurance Calculator</h3>
+            <div style="color:#bbf7d0;font-size:.82rem">Pradhan Mantri Fasal Bima Yojana · Ministry of Agriculture & Farmers Welfare</div>
+          </div>
+        </div>
+        <span class="pill" style="background:rgba(255,255,255,0.2);color:#fff;border:1px solid rgba(255,255,255,0.3)">
+          Govt Subsidized: 95% - 98.5%
+        </span>
+      </div>
+
+      <div class="grid g2" style="gap:1.2rem;margin-bottom:1rem">
+        <div>
+          <label style="color:#e2e8f0;font-size:.85rem;font-weight:600">Select Your Crop</label>
+          <select id="calcCrop" style="width:100%;margin-top:.3rem;background:#fff;color:#0f172a;border-radius:10px;padding:.6rem;font-weight:600">
+            ${cropOptions}
+          </select>
+        </div>
+        <div>
+          <label style="color:#e2e8f0;font-size:.85rem;font-weight:600">Land Area (in Acres)</label>
+          <input type="number" id="calcAcres" value="${st.acres}" min="0.1" step="0.5" style="width:100%;margin-top:.3rem;background:#fff;color:#0f172a;border-radius:10px;padding:.6rem;font-weight:700">
+        </div>
+      </div>
+
+      ${calc ? `
+        <div style="background:rgba(255,255,255,0.1);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,0.18);border-radius:14px;padding:1.1rem;margin-bottom:1rem">
+          <div class="grid g4" style="gap:.8rem;text-align:center">
+            <div style="border-right:1px solid rgba(255,255,255,0.15)">
+              <div style="font-size:.78rem;color:#cbd5e1;text-transform:uppercase;letter-spacing:.5px">Total Sum Insured</div>
+              <div style="font-size:1.45rem;font-weight:800;color:#fff;margin-top:.2rem">₹${calc.sum_insured.toLocaleString('en-IN')}</div>
+              <div style="font-size:.72rem;color:#94a3b8">Coverage value for ${calc.acres} acres</div>
+            </div>
+            <div style="border-right:1px solid rgba(255,255,255,0.15)">
+              <div style="font-size:.78rem;color:#fde047;text-transform:uppercase;letter-spacing:.5px">Your Low Premium (${calc.rate_pct}%)</div>
+              <div style="font-size:1.45rem;font-weight:800;color:#fde047;margin-top:.2rem">₹${calc.farmer_premium.toLocaleString('en-IN')}</div>
+              <div style="font-size:.72rem;color:#fef08a">All you pay to insure your crop</div>
+            </div>
+            <div style="border-right:1px solid rgba(255,255,255,0.15)">
+              <div style="font-size:.78rem;color:#86efac;text-transform:uppercase;letter-spacing:.5px">Govt Subsidy Paid</div>
+              <div style="font-size:1.45rem;font-weight:800;color:#86efac;margin-top:.2rem">₹${calc.govt_subsidy_share.toLocaleString('en-IN')}</div>
+              <div style="font-size:.72rem;color:#bbf7d0">Paid by Central & State Govt</div>
+            </div>
+            <div>
+              <div style="font-size:.78rem;color:#cbd5e1;text-transform:uppercase;letter-spacing:.5px">Protected Risks</div>
+              <div style="font-size:1.05rem;font-weight:700;color:#fff;margin-top:.3rem">100% Risk Cover</div>
+              <div style="font-size:.72rem;color:#cbd5e1">Drought, flood, unseasonal rain</div>
+            </div>
+          </div>
+        </div>
+      ` : ''}
+
+      <div class="row between" style="align-items:center;flex-wrap:wrap;gap:.8rem">
+        <div style="font-size:.82rem;color:#cbd5e1">
+          ✓ Claim settlement within 72 hours of damage notice · Valid for ${esc(S.user ? S.user.district : 'All Karnataka Districts')}
+        </div>
+        <div style="display:flex;gap:.5rem">
+          <a href="https://pmfby.gov.in" target="_blank" rel="noopener noreferrer" class="btn" style="background:#fff;color:#052312;font-weight:700;text-decoration:none;border-radius:20px;padding:.5rem 1rem">
+            Apply on PMFBY Portal ↗
+          </a>
+          <a href="tel:14447" class="btn" style="background:rgba(255,255,255,0.16);color:#fff;font-weight:600;text-decoration:none;border-radius:20px;padding:.5rem 1rem">
+            📞 Call 14447 to Report Damage
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <!-- Filter Category Chips -->
+    <div class="row" style="gap:.5rem;margin-bottom:1.3rem;overflow-x:auto;padding-bottom:.3rem">
+      ${categories.map((cat) => `
+        <button class="btn sm ${st.category === cat.id ? 'primary' : 'ghost'}" data-act="scheme-cat" data-v="${cat.id}" style="font-weight:600;white-space:nowrap;border-radius:20px">
+          ${cat.icon} ${cat.label}
+        </button>
+      `).join('')}
+    </div>
+
+    <!-- Schemes Cards Grid -->
+    <div class="grid g2" style="gap:1.2rem">
+      ${schemes.map((s) => `
+        <div class="card" style="border-radius:16px;border:1px solid #e2e8f0;display:flex;flex-direction:column;justify-content:space-between;padding:1.3rem;background:#fff;box-shadow:0 4px 14px rgba(0,0,0,0.03)">
+          <div>
+            <div class="row between" style="align-items:flex-start;margin-bottom:.5rem;gap:.5rem">
+              <span class="pill" style="background:#f1f5f9;color:#334155;font-size:.75rem;font-weight:700">
+                ${esc(s.level)}
+              </span>
+              <span class="pill" style="background:#dcfce7;color:#166534;font-size:.78rem;font-weight:800;border:1px solid #86efac">
+                ★ ${esc(s.badge)}
+              </span>
+            </div>
+
+            <h3 style="margin:0 0 .3rem;font-size:1.18rem;color:#0f172a;line-height:1.3">
+              ${esc(s.name)}
+            </h3>
+            ${s.name_local ? `<div style="font-size:.84rem;color:#15803d;font-weight:600;margin-bottom:.4rem">${esc(s.name_local)}</div>` : ''}
+            <div class="small muted" style="margin-bottom:.7rem">
+              🏛️ ${esc(s.authority)}
+            </div>
+
+            <p style="font-size:.9rem;color:#334155;line-height:1.45;margin-bottom:.9rem">
+              ${esc(s.description)}
+            </p>
+
+            <!-- Key Benefits -->
+            <div style="background:#f8fafc;border-radius:12px;padding:.85rem;margin-bottom:.9rem;border:1px solid #f1f5f9">
+              <div style="font-weight:700;font-size:.82rem;color:#0f172a;margin-bottom:.4rem;text-transform:uppercase;letter-spacing:.4px">
+                ✨ Key Benefits:
+              </div>
+              <ul style="margin:0;padding-left:1.1rem;font-size:.83rem;color:#334155;line-height:1.4">
+                ${s.key_benefits.map((b) => `<li style="margin-bottom:.25rem">${esc(b)}</li>`).join('')}
+              </ul>
+            </div>
+
+            <!-- Documents Checklist -->
+            <div style="margin-bottom:.9rem">
+              <div style="font-weight:700;font-size:.8rem;color:#64748b;margin-bottom:.3rem">
+                📋 Required Documents:
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:.35rem">
+                ${s.documents.map((d) => `<span style="font-size:.74rem;background:#f1f5f9;color:#475569;padding:2px 8px;border-radius:6px">✓ ${esc(d)}</span>`).join('')}
+              </div>
+            </div>
+          </div>
+
+          <!-- Card Action Links -->
+          <div style="border-top:1px solid #f1f5f9;padding-top:.9rem;margin-top:.4rem" class="row between">
+            <div class="small muted" style="font-weight:600">
+              ${s.helpline ? `📞 ${esc(s.helpline)}` : ''}
+            </div>
+            <a href="${esc(s.portal_url)}" target="_blank" rel="noopener noreferrer" class="btn primary sm" style="text-decoration:none;font-weight:700">
+              ${esc(s.portal_label || 'Visit Portal')} ↗
+            </a>
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  `;
+
+  // Attach event handlers
+  $('#calcCrop').onchange = (e) => {
+    st.crop = e.target.value;
+    V.schemes();
+  };
+  $('#calcAcres').onchange = (e) => {
+    st.acres = Math.max(0.1, parseFloat(e.target.value) || 2.0);
+    V.schemes();
+  };
+}
+
+ACT['scheme-cat'] = (el) => {
+  S.schemeState = S.schemeState || {};
+  S.schemeState.category = el.dataset.v;
+  V.schemes();
+};
+REFRESH.schemes = () => V.schemes();
+

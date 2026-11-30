@@ -28,6 +28,105 @@ app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
 app.teardown_appcontext(close_db)
 os.makedirs(config.UPLOAD_DIR, exist_ok=True)
 
+def _migrate_otp_table():
+    """Add rate-limit columns to the otps table for existing databases."""
+    try:
+        import sqlite3 as _sq
+        d = _sq.connect(config.DB_PATH)
+        for col, col_type in [
+            ("sent_count",   "INTEGER DEFAULT 1"),
+            ("window_start", "INTEGER DEFAULT 0"),
+            ("last_sent_at", "INTEGER DEFAULT 0"),
+        ]:
+            try:
+                d.execute(f"ALTER TABLE otps ADD COLUMN {col} {col_type}")
+            except Exception:
+                pass
+        d.commit()
+        d.close()
+    except Exception:
+        pass
+
+
+def _migrate_sensor_table():
+    """Ensure sensor_readings table has crop and soil_type columns."""
+    try:
+        import sqlite3 as _sq
+        d = _sq.connect(config.DB_PATH)
+        for col, col_type in [
+            ("crop", "TEXT DEFAULT 'Rice'"),
+            ("soil_type", "TEXT DEFAULT 'Red sandy loam'"),
+        ]:
+            try:
+                d.execute(f"ALTER TABLE sensor_readings ADD COLUMN {col} {col_type}")
+            except Exception:
+                pass
+        d.commit()
+        d.close()
+    except Exception:
+        pass
+
+
+def _init_nearby_fields():
+    try:
+        d = get_db()
+        for col, col_type in [
+            ("latitude", "REAL DEFAULT 13.93"),
+            ("longitude", "REAL DEFAULT 75.57"),
+            ("village", "TEXT DEFAULT 'Harnahalli'"),
+            ("phone_visible", "INTEGER DEFAULT 1"),
+            ("rating", "REAL DEFAULT 4.8"),
+            ("reviews_count", "INTEGER DEFAULT 18"),
+        ]:
+            try:
+                d.execute(f"ALTER TABLE users ADD COLUMN {col} {col_type}")
+            except Exception:
+                pass
+        # Pin demo farmers
+        d.execute("UPDATE users SET latitude=13.93, longitude=75.57, village='Harnahalli', rating=4.9, phone_visible=1 WHERE mobile='9000000001'")
+        d.execute("UPDATE users SET latitude=14.47, longitude=75.92, village='Harihara Rural', rating=4.7, phone_visible=1 WHERE mobile='9000000002'")
+        d.execute("UPDATE users SET latitude=12.52, longitude=76.90, village='Maddur Taluk', rating=4.8, phone_visible=0 WHERE mobile='9000000003'")
+        # Auto-assign GPS for ALL users whose latitude is still the default (13.93) but whose district maps to a different city
+        # Also handles users with NULL latitude
+        all_users = d.execute("SELECT id, district, latitude FROM users").fetchall()
+        for u in all_users:
+            uid, district, lat = u[0], u[1], u[2]
+            if district and district in DISTRICT_GPS:
+                assigned_lat, assigned_lng = DISTRICT_GPS[district]
+                # Only update if still at fallback default OR is NULL
+                if lat is None or lat == 13.93:
+                    d.execute("UPDATE users SET latitude=?, longitude=? WHERE id=?", (assigned_lat, assigned_lng, uid))
+        d.commit()
+    except Exception:
+        pass
+
+# District → GPS centre coordinates (Karnataka + major Indian cities)
+DISTRICT_GPS = {
+    "Bengaluru": (12.97, 77.59), "Bangalore": (12.97, 77.59),
+    "Mysuru": (12.30, 76.64), "Mysore": (12.30, 76.64),
+    "Hubballi": (15.36, 75.12), "Hubli": (15.36, 75.12),
+    "Davanagere": (14.47, 75.92), "Davangere": (14.47, 75.92),
+    "Shivamogga": (13.93, 75.57), "Shimoga": (13.93, 75.57),
+    "Mangaluru": (12.91, 74.86), "Mangalore": (12.91, 74.86),
+    "Belagavi": (15.85, 74.50), "Belgaum": (15.85, 74.50),
+    "Raichur": (16.21, 77.36), "Mandya": (12.52, 76.90),
+    "Hassan": (13.01, 76.10), "Udupi": (13.34, 74.74),
+    "Chitradurga": (14.23, 76.40), "Tumakuru": (13.34, 77.10),
+    "Tumkur": (13.34, 77.10), "Kalaburagi": (17.33, 76.83),
+    "Gulbarga": (17.33, 76.83), "Ballari": (15.14, 76.92),
+    "Bellary": (15.14, 76.92), "Chikkamagaluru": (13.32, 75.77),
+    "Chikmagalur": (13.32, 75.77), "Kodagu": (12.42, 75.74),
+    "Coorg": (12.42, 75.74), "Dharwad": (15.46, 75.01),
+    "Haveri": (14.79, 75.40), "Vijayapura": (16.83, 75.72),
+    "Bijapur": (16.83, 75.72), "Koppal": (15.35, 76.15),
+    "Gadag": (15.43, 75.62), "Bagalkot": (16.18, 75.70),
+    "Bidar": (17.91, 77.52), "Yadgir": (16.77, 77.13),
+    "Chamarajanagar": (11.92, 76.94), "Chikkaballapur": (13.43, 77.73),
+    "Kolar": (13.14, 78.13), "Ramanagara": (12.72, 77.28),
+    "Bangalore Rural": (13.00, 77.57), "Dakshina Kannada": (12.91, 74.86),
+    "Uttara Kannada": (14.78, 74.68),
+}
+
 MOBILE_RE = re.compile(r"^[6-9]\d{9}$")
 
 
@@ -141,6 +240,116 @@ def send_sms(mobile, message):
     app.logger.info("SMS to %s: %s", mobile, message)
 
 
+def send_sms_otp(phone: str, otp: str) -> None:
+    """
+    Provider-agnostic OTP SMS dispatcher.
+
+    Reads SMS_PROVIDER from config (default "fast2sms").
+    Add more providers in the _providers dict to swap later.
+
+    Raises ApiError(502) if the SMS gateway returns an error or times out.
+    """
+    import urllib.request
+    import urllib.parse
+
+    def _fast2sms(phone: str, otp: str) -> None:
+        if not config.FAST2SMS_KEY:
+            raise ApiError(
+                "SMS provider not configured. Set FAST2SMS_KEY in .env.", 502
+            )
+        params = urllib.parse.urlencode({
+            "authorization": config.FAST2SMS_KEY,
+            "route": "otp",
+            "variables_values": otp,
+            "numbers": phone,
+        })
+        url = f"https://www.fast2sms.com/dev/bulkV2?{params}"
+        req = urllib.request.Request(url, headers={"cache-control": "no-cache"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read())
+        except TimeoutError:
+            raise ApiError("SMS gateway timed out. Please try again.", 502)
+        except Exception as exc:
+            app.logger.error("Fast2SMS request error: %s", exc)
+            raise ApiError("Failed to send OTP SMS. Please try again.", 502)
+        if not data.get("return"):
+            msg = data.get("message", ["Unknown SMS error"])
+            raise ApiError(f"SMS gateway error: {msg[0] if isinstance(msg, list) else msg}", 502)
+
+    def _twilio(phone: str, otp: str) -> None:
+        """
+        Twilio SMS provider.
+        Requires in .env:
+            SMS_PROVIDER=twilio
+            TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+            TWILIO_AUTH_TOKEN=your_auth_token
+            TWILIO_FROM=+1XXXXXXXXXX   (your Twilio number or Messaging Service SID)
+        Free trial: https://twilio.com/try-twilio  (~$15 credit, enough for ~150 SMS to India)
+        """
+        if not config.TWILIO_ACCOUNT_SID or not config.TWILIO_AUTH_TOKEN or not config.TWILIO_FROM:
+            raise ApiError(
+                "Twilio not configured. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and "
+                "TWILIO_FROM in .env.", 502
+            )
+        # Indian numbers must be in E.164 format: +91XXXXXXXXXX
+        to_number = f"+91{phone}" if not phone.startswith("+") else phone
+
+        # Twilio Messages API uses HTTP Basic Auth + form-encoded POST — no SDK needed
+        url = (f"https://api.twilio.com/2010-04-01/Accounts/"
+               f"{config.TWILIO_ACCOUNT_SID}/Messages.json")
+        payload = urllib.parse.urlencode({
+            "To":   to_number,
+            "From": config.TWILIO_FROM,
+            "Body": f"Your AgriConnect OTP is {otp}. Valid for 5 minutes. Do not share it.",
+        }).encode()
+        # Basic Auth header: base64(SID:token)
+        credentials = base64.b64encode(
+            f"{config.TWILIO_ACCOUNT_SID}:{config.TWILIO_AUTH_TOKEN}".encode()
+        ).decode()
+        req = urllib.request.Request(
+            url, data=payload, method="POST",
+            headers={
+                "Authorization": f"Basic {credentials}",
+                "Content-Type": "application/x-www-form-urlencoded",
+            }
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode(errors="replace")
+            app.logger.error("Twilio HTTP %s: %s", exc.code, err_body)
+            try:
+                twilio_msg = json.loads(err_body).get("message", err_body)
+            except Exception:
+                twilio_msg = err_body
+            raise ApiError(f"Twilio error: {twilio_msg}", 502)
+        except TimeoutError:
+            raise ApiError("Twilio SMS gateway timed out. Please try again.", 502)
+        except Exception as exc:
+            app.logger.error("Twilio request error: %s", exc)
+            raise ApiError("Failed to send OTP SMS via Twilio. Please try again.", 502)
+
+        # Twilio returns sid + status; "queued" or "sent" means success
+        status = data.get("status", "")
+        if status not in ("queued", "sent", "accepted", "scheduled"):
+            raise ApiError(f"Twilio rejected the message (status: {status})", 502)
+
+    _providers = {
+        "fast2sms": _fast2sms,
+        "twilio":   _twilio,
+        # "msg91":  _msg91,   # add when needed
+    }
+
+    provider_fn = _providers.get(config.SMS_PROVIDER)
+    if not provider_fn:
+        raise ApiError(f"Unknown SMS_PROVIDER '{config.SMS_PROVIDER}'", 500)
+
+    provider_fn(phone, otp)
+    app.logger.info("OTP SMS dispatched to %s via %s", phone, config.SMS_PROVIDER)
+
+
 # --- notifications are written inside the DB transaction, published after commit
 def notify(db, uid, kind, message, ref=None):
     db.execute("INSERT INTO notifications(user_id,kind,message,ref) VALUES(?,?,?,?)", (uid, kind, message, ref))
@@ -207,12 +416,18 @@ def complete_profile(u):
 
 
 def issue(db, u):
-    """Token + daily activity points."""
+    """Token + daily activity points + govt scheme / crop insurance alert."""
     today = date.today().isoformat()
-    if u["role"] == "farmer" and u.get("last_daily_points") != today:
+    if u["role"] == "farmer":
         with tx(db):
-            db.execute("UPDATE users SET last_daily_points=? WHERE id=?", (today, u["id"]))
-            award(db, u["id"], config.POINTS["daily"], "Daily activity", once_key=f"daily:{today}")
+            if u.get("last_daily_points") != today:
+                db.execute("UPDATE users SET last_daily_points=? WHERE id=?", (today, u["id"]))
+                award(db, u["id"], config.POINTS["daily"], "Daily activity", once_key=f"daily:{today}")
+            # Ensure farmer receives scheme & crop insurance alert notification
+            has_scheme_notif = row(db, "SELECT 1 x FROM notifications WHERE user_id=? AND kind='scheme'", (u["id"],))
+            if not has_scheme_notif:
+                district = u.get("district") or "your district"
+                notify(db, u["id"], "scheme", f"🏛️ Central Crop Insurance (PMFBY) & PM-KISAN active for {district}. Subsidized insurance (1.5%-2% premium) available. Check Govt Schemes tab.", "schemes")
         flush()
     return {"token": make_token(u), "user": public(row(db, "SELECT * FROM users WHERE id=?", (u["id"],)))}
 
@@ -239,39 +454,100 @@ def api_config():
 
 
 # ------------------------------------------------------------------ auth
+OTP_WINDOW_SECONDS  = 600   # 10-minute rate-limit window
+OTP_MAX_PER_WINDOW  = 3     # max OTP sends in that window
+OTP_COOLDOWN_SECS   = 30    # minimum gap between consecutive sends
+OTP_EXPIRY_SECS     = 300   # 5 minutes
+
 @app.post("/api/auth/farmer/otp")
 def farmer_otp():
     b = body()
     mobile = text(b.get("mobile"), "Mobile", 10)
     if not MOBILE_RE.match(mobile):
-        raise ApiError("Enter a valid 10-digit Indian mobile number")
+        raise ApiError("Enter a valid 10-digit Indian mobile number starting with 6–9")
     db = get_db()
-    existing = row(db, "SELECT role FROM users WHERE mobile=?", (mobile,))
-    if existing and existing["role"] != "farmer":
+    existing_user = row(db, "SELECT role FROM users WHERE mobile=?", (mobile,))
+    if existing_user and existing_user["role"] != "farmer":
         raise ApiError("This mobile is registered with a different account type")
+
+    now = int(datetime.now().timestamp())
+
+    # --- Rate limiting ---
+    rec = row(db, "SELECT * FROM otps WHERE mobile=?", (mobile,))
+    if rec:
+        window_start = rec.get("window_start") or 0
+        last_sent_at = rec.get("last_sent_at") or 0
+        sent_count   = rec.get("sent_count") or 0
+
+        # Reset window if older than OTP_WINDOW_SECONDS
+        if now - window_start > OTP_WINDOW_SECONDS:
+            sent_count = 0
+            window_start = now
+
+        # 30-second cooldown between requests
+        cooldown_remaining = OTP_COOLDOWN_SECS - (now - last_sent_at)
+        if cooldown_remaining > 0:
+            raise ApiError(f"Please wait {cooldown_remaining}s before requesting another OTP.", 429)
+
+        # Max 3 OTPs per 10-minute window
+        if sent_count >= OTP_MAX_PER_WINDOW:
+            wait_secs = OTP_WINDOW_SECONDS - (now - window_start)
+            raise ApiError(f"Too many OTP requests. Please try again in {wait_secs}s.", 429)
+    else:
+        sent_count   = 0
+        window_start = now
+
+    # --- Generate & store (hash only, never plaintext) ---
     code = f"{secrets.randbelow(10**6):06d}"
-    db.execute("INSERT OR REPLACE INTO otps(mobile,code_hash,expires_at,attempts) VALUES(?,?,?,0)",
-               (mobile, hashlib.sha256((code + mobile).encode()).hexdigest(), int(datetime.now().timestamp()) + 300))
-    send_sms(mobile, f"Your AgriConnect OTP is {code}. Valid for 5 minutes.")
-    out = {"sent": True, "is_new": existing is None}
+    code_hash = hashlib.sha256((code + mobile).encode()).hexdigest()
+    db.execute(
+        """INSERT INTO otps(mobile, code_hash, expires_at, attempts, sent_count, window_start, last_sent_at)
+           VALUES(?, ?, ?, 0, ?, ?, ?)
+           ON CONFLICT(mobile) DO UPDATE SET
+               code_hash    = excluded.code_hash,
+               expires_at   = excluded.expires_at,
+               attempts     = 0,
+               sent_count   = excluded.sent_count,
+               window_start = excluded.window_start,
+               last_sent_at = excluded.last_sent_at""",
+        (mobile, code_hash, now + OTP_EXPIRY_SECS, sent_count + 1, window_start, now)
+    )
+    db.commit()
+
+    # --- Send SMS ---
     if config.DEMO_MODE:
-        out["demo_otp"] = code   # DEMO ONLY - disable by DEMO_MODE=0 in production
+        # In demo mode: skip real SMS, include OTP in response for testing
+        app.logger.info("[DEMO] OTP for %s: %s", mobile, code)
+    else:
+        send_sms_otp(mobile, code)   # raises ApiError(502) on failure
+
+    out = {"sent": True, "is_new": existing_user is None}
+    if config.DEMO_MODE:
+        out["demo_otp"] = code   # DEMO ONLY — never sent when DEMO_MODE=0
     return jsonify(out)
 
 
 @app.post("/api/auth/farmer/verify")
 def farmer_verify():
     b = body()
-    mobile, otp = text(b.get("mobile"), "Mobile", 10), text(b.get("otp"), "OTP", 6)
+    mobile, otp_input = text(b.get("mobile"), "Mobile", 10), text(b.get("otp"), "OTP", 6)
     db = get_db()
     o = row(db, "SELECT * FROM otps WHERE mobile=?", (mobile,))
-    if not o or o["expires_at"] < datetime.now().timestamp():
-        raise ApiError("OTP expired. Request a new one.")
+    if not o:
+        raise ApiError("No OTP requested for this number. Please request a new OTP.")
+    if o["expires_at"] < datetime.now().timestamp():
+        db.execute("DELETE FROM otps WHERE mobile=?", (mobile,))
+        db.commit()
+        raise ApiError("OTP has expired. Please request a new one.")
     if o["attempts"] >= 5:
-        raise ApiError("Too many wrong attempts. Request a new OTP.", 429)
-    if not hmac.compare_digest(o["code_hash"], hashlib.sha256((otp + mobile).encode()).hexdigest()):
+        db.execute("DELETE FROM otps WHERE mobile=?", (mobile,))   # invalidate after 5 wrong tries
+        db.commit()
+        raise ApiError("Too many wrong attempts. The OTP has been invalidated. Request a new one.", 429)
+    if not hmac.compare_digest(o["code_hash"], hashlib.sha256((otp_input + mobile).encode()).hexdigest()):
         db.execute("UPDATE otps SET attempts=attempts+1 WHERE mobile=?", (mobile,))
-        raise ApiError("Wrong OTP")
+        db.commit()
+        remaining = 4 - (o["attempts"])   # o["attempts"] is the value before this increment
+        raise ApiError(f"Wrong OTP. {remaining} attempt{'s' if remaining != 1 else ''} remaining.")
     u = row(db, "SELECT * FROM users WHERE mobile=?", (mobile,))
     if u:
         if u["role"] != "farmer":
@@ -290,6 +566,11 @@ def farmer_verify():
              text(p.get("village"), "Village", 60, False), ",".join(crops), num(p.get("farm_size_acres"), "Farm size", 0, 10000, False) or 0))
         uid = cur.lastrowid
         db.execute("DELETE FROM otps WHERE mobile=?", (mobile,))
+        # Auto-assign GPS coordinates from district lookup
+        farmer_district = text(p.get("district"), "District", 60, False) or ""
+        if farmer_district in DISTRICT_GPS:
+            _lat, _lng = DISTRICT_GPS[farmer_district]
+            db.execute("UPDATE users SET latitude=?, longitude=? WHERE id=?", (_lat, _lng, uid))
         award(db, uid, config.POINTS["register"], "Registered on AgriConnect", once_key="register")
         u = row(db, "SELECT * FROM users WHERE id=?", (uid,))
         if complete_profile(u):
@@ -334,6 +615,9 @@ def login():
         raise ApiError("Wrong login or password", 401)
     if not u["active"]:
         raise ApiError("Account suspended. Contact support.", 403)
+    # Admin login is only allowed in DEMO_MODE; in production use a secure admin portal
+    if u["role"] == "admin" and not config.DEMO_MODE:
+        raise ApiError("Admin login via this form is disabled in production mode.", 403)
     return jsonify(issue(db, u))
 
 
@@ -362,6 +646,11 @@ def update_me():
                     num(b.get("farm_size_acres", u["farm_size_acres"]), "Farm size", 0, 10000, False) or 0,
                     b.get("language") if b.get("language") in lang_ok else u["language"],
                     text(b.get("org_name", u["org_name"]), "Organisation", 100, False), u["id"]))
+        # Auto-assign GPS from district if district changed or GPS still at default
+        new_district = b.get("district", u["district"]) or ""
+        if new_district in DISTRICT_GPS:
+            _lat, _lng = DISTRICT_GPS[new_district]
+            db.execute("UPDATE users SET latitude=?, longitude=? WHERE id=?", (_lat, _lng, u["id"]))
         nu = row(db, "SELECT * FROM users WHERE id=?", (u["id"],))
         if u["role"] == "farmer" and complete_profile(nu):
             db.execute("UPDATE users SET profile_complete=1 WHERE id=?", (u["id"],))
@@ -637,6 +926,134 @@ def accept_bid(bid_id):
     flush()
     t = row(db, "SELECT * FROM transactions WHERE id=?", (tid,))
     return jsonify({"transaction": t, "points_earned": pts, "points_balance": points_balance(db, u["id"])})
+
+
+# ------------------------------------------------------------------ nearby farmer recommendations
+def haversine_km(lat1, lon1, lat2, lon2):
+    import math
+    r = 6371.0
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = (math.sin(dlat / 2) ** 2 +
+         math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2) ** 2)
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+@app.get("/api/buyers/recommendations")
+@auth("buyer")
+def get_nearby_farmer_recommendations():
+    db = get_db()
+    _init_nearby_fields()
+    try:
+        buyer_lat = float(request.args.get("buyer_latitude", 12.97))
+        buyer_lon = float(request.args.get("buyer_longitude", 77.59))
+    except (ValueError, TypeError):
+        buyer_lat, buyer_lon = 12.97, 77.59
+
+    crops_param = request.args.get("crops") or request.args.get("crop") or ""
+    selected_crops = [c.strip() for c in crops_param.split(",") if c.strip()]
+
+    try:
+        req_qty = float(request.args.get("quantity", 1.0))
+    except (ValueError, TypeError):
+        req_qty = 1.0
+
+    unit = (request.args.get("unit") or "quintal").lower()
+    req_qty_qtl = req_qty / 100.0 if unit == "kg" else (req_qty * 10.0 if "ton" in unit else req_qty)
+    radius_km = float(request.args.get("radius_km", 100.0))
+
+    sql = """
+        SELECT 
+            l.id as listing_id, l.farmer_id, l.crop, l.variety, l.quantity_qtl,
+            l.quality, l.min_price, l.expected_price, l.description, l.image,
+            u.name as farmer_name, u.mobile, u.district,
+            COALESCE(u.latitude, 13.93) as latitude,
+            COALESCE(u.longitude, 75.57) as longitude,
+            COALESCE(u.village, 'Rural Area') as village,
+            COALESCE(u.phone_visible, 1) as phone_visible,
+            COALESCE(u.rating, 4.8) as rating,
+            COALESCE(u.reviews_count, 12) as reviews_count,
+            u.verified,
+            (SELECT MAX(price) FROM bids WHERE listing_id = l.id AND status = 'open') as top_bid
+        FROM listings l
+        JOIN users u ON u.id = l.farmer_id
+        WHERE l.status = 'open' AND l.quantity_qtl >= ?
+    """
+    params = [req_qty_qtl]
+
+    if selected_crops:
+        placeholders = ",".join("?" for _ in selected_crops)
+        sql += f" AND LOWER(l.crop) IN ({placeholders.lower()})"
+        params.extend([c.lower() for c in selected_crops])
+
+    raw_matches = rows(db, sql, tuple(params))
+    recommendations = []
+
+    for r in raw_matches:
+        dist_km = haversine_km(buyer_lat, buyer_lon, r["latitude"], r["longitude"])
+        if dist_km > radius_km:
+            continue
+
+        dist_score = max(0, 100 * (1 - (dist_km / radius_km)))
+        rating_score = (r["rating"] / 5.0) * 100
+        verif_score = 100 if r["verified"] else 50
+        price_per_kg = r["min_price"] / 100.0
+        price_score = max(0, min(100, 100 - (price_per_kg * 0.5)))
+
+        total_match_score = round(
+            (dist_score * 0.40) + (price_score * 0.30) + (rating_score * 0.20) + (verif_score * 0.10), 1
+        )
+
+        recommendations.append({
+            "listing_id": r["listing_id"],
+            "farmer_id": r["farmer_id"],
+            "farmer_name": r["farmer_name"],
+            "farmer_photo": f"/uploads/{r['image']}" if r.get("image") else None,
+            "village": r["village"],
+            "district": r["district"],
+            "phone": r["mobile"] if r["phone_visible"] else None,
+            "phone_visible": bool(r["phone_visible"]),
+            "verified": bool(r["verified"]),
+            "rating": round(r["rating"], 1),
+            "reviews_count": r["reviews_count"],
+            "crop": r["crop"],
+            "variety": r["variety"] or "Standard Hybrid",
+            "quality": r["quality"],
+            "available_qty_qtl": round(r["quantity_qtl"], 1),
+            "available_qty_kg": round(r["quantity_qtl"] * 100.0, 1),
+            "price_per_qtl": r["min_price"],
+            "price_per_kg": round(price_per_kg, 2),
+            "distance_km": round(dist_km, 1),
+            "match_score": total_match_score,
+            "top_bid": r["top_bid"]
+        })
+
+    recommendations.sort(key=lambda x: x["match_score"], reverse=True)
+
+    return jsonify({
+        "ok": True,
+        "buyer_location": {"latitude": buyer_lat, "longitude": buyer_lon},
+        "search_radius_km": radius_km,
+        "selected_crops": selected_crops,
+        "required_qty_qtl": req_qty_qtl,
+        "total_matches": len(recommendations),
+        "farmers": recommendations
+    })
+
+
+@app.post("/api/farmers/privacy-location")
+@auth("farmer")
+def update_farmer_location():
+    b, db, uid = body(), get_db(), g.user["id"]
+    with tx(db):
+        if "village" in b:
+            db.execute("UPDATE users SET village=? WHERE id=?", (b["village"][:60], uid))
+        if "phone_visible" in b:
+            db.execute("UPDATE users SET phone_visible=? WHERE id=?", (1 if b["phone_visible"] else 0, uid))
+        if "latitude" in b and "longitude" in b:
+            db.execute("UPDATE users SET latitude=?, longitude=? WHERE id=?", (float(b["latitude"]), float(b["longitude"]), uid))
+    flush()
+    return jsonify({"ok": True, "message": "Preferences updated successfully."})
 
 
 @app.get("/api/my/bids")
@@ -980,10 +1397,163 @@ def _device_key(uid):
     return k
 
 
-def _save_reading(uid, ph, moisture, temp, source):
+def _save_reading(uid, ph, moisture, temp, source, crop="Rice", soil_type="Red sandy loam"):
     d = get_db()
-    d.execute("INSERT INTO sensor_readings(user_id,ph,moisture,temperature,source) VALUES(?,?,?,?,?)", (uid, ph, moisture, temp, source))
+    d.execute("INSERT INTO sensor_readings(user_id,ph,moisture,temperature,source,crop,soil_type) VALUES(?,?,?,?,?,?,?)",
+              (uid, ph, moisture, temp, source, crop or "Rice", soil_type or "Red sandy loam"))
     d.execute("DELETE FROM sensor_readings WHERE user_id=? AND id NOT IN (SELECT id FROM sensor_readings WHERE user_id=? ORDER BY id DESC LIMIT 500)", (uid, uid))
+
+
+# ------------------------------------------------------------------ Live Location & Profile Location
+@app.post("/api/location/update")
+@auth()
+def location_update():
+    b, db, uid = body(), get_db(), g.user["id"]
+    lat = num(b.get("latitude"), "latitude", -90, 90)
+    lng = num(b.get("longitude"), "longitude", -180, 180)
+    district = text(b.get("district"), "district", 60, False)
+    city = text(b.get("city") or b.get("village"), "city", 60, False)
+    is_demo = bool(b.get("is_demo", False))
+
+    with tx(db):
+        if district:
+            db.execute("UPDATE users SET latitude=?, longitude=?, district=? WHERE id=?", (lat, lng, district, uid))
+        else:
+            db.execute("UPDATE users SET latitude=?, longitude=? WHERE id=?", (lat, lng, uid))
+        if city:
+            db.execute("UPDATE users SET village=? WHERE id=?", (city, uid))
+    flush()
+
+    return jsonify({
+        "ok": True,
+        "location": {
+            "latitude": lat,
+            "longitude": lng,
+            "district": district or g.user.get("district"),
+            "city": city or g.user.get("village"),
+            "is_demo": is_demo
+        }
+    })
+
+
+@app.get("/api/location/me")
+@auth()
+def location_me():
+    u = row(get_db(), "SELECT id, name, role, district, village, latitude, longitude FROM users WHERE id=?", (g.user["id"],))
+    return jsonify({
+        "ok": True,
+        "user_id": u["id"],
+        "name": u["name"],
+        "role": u["role"],
+        "district": u["district"],
+        "village": u["village"],
+        "latitude": u["latitude"] or 13.93,
+        "longitude": u["longitude"] or 75.57
+    })
+
+
+# ------------------------------------------------------------------ Soil pH Sensor & Health Analysis
+@app.post("/api/soil/demo-reading")
+@auth("farmer", "buyer", "admin")
+def soil_demo_reading():
+    b = body()
+    crop = text(b.get("crop") or "Rice", "crop", 40, False) or "Rice"
+    soil_type = text(b.get("soil_type") or "Red sandy loam", "soil_type", 50, False) or "Red sandy loam"
+
+    # Configurable realistic pH sample readings (5.2, 5.8, 6.3, 6.8, 7.2)
+    demo_samples = [5.2, 5.8, 6.3, 6.8, 7.2]
+    import random
+    raw_ph = b.get("ph")
+    if raw_ph is not None and raw_ph != "":
+        ph = num(raw_ph, "ph", 0, 14)
+    else:
+        ph = random.choice(demo_samples)
+
+    moisture = round(random.uniform(35.0, 65.0), 1)
+    temperature = round(random.uniform(22.0, 31.0), 1)
+
+    _save_reading(g.user["id"], ph, moisture, temperature, "demo", crop, soil_type)
+    analysis = soil.analyze_soil(ph, crop, soil_type)
+
+    return jsonify({
+        "ok": True,
+        "is_simulated": True,
+        "sensor_mode": "DEMO / SIMULATED SENSOR DATA (No physical hardware connected)",
+        "reading": {
+            "ph": ph,
+            "moisture": moisture,
+            "temperature": temperature,
+            "source": "demo",
+            "crop": crop,
+            "soil_type": soil_type,
+            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        },
+        "analysis": analysis
+    })
+
+
+@app.get("/api/soil/readings")
+@auth("farmer", "buyer", "admin")
+def soil_readings():
+    d = get_db()
+    r = row(d, "SELECT ph, moisture, temperature, source, crop, soil_type, created_at FROM sensor_readings WHERE user_id=? ORDER BY id DESC LIMIT 1", (g.user["id"],))
+    hist = rows(d, "SELECT ph, moisture, temperature, source, crop, soil_type, created_at FROM sensor_readings WHERE user_id=? ORDER BY id DESC LIMIT 30", (g.user["id"],))[::-1]
+    return jsonify({
+        "ok": True,
+        "latest": r,
+        "history": hist,
+        "device_key": _device_key(g.user["id"])
+    })
+
+
+@app.post("/api/soil/analyze")
+def soil_analyze():
+    b = body()
+    ph = num(b.get("ph"), "ph", 0, 14)
+    crop = text(b.get("crop") or "Rice", "crop", 40, False) or "Rice"
+    soil_type = text(b.get("soil_type") or "Red sandy loam", "soil_type", 50, False) or "Red sandy loam"
+    return jsonify(soil.analyze_soil(ph, crop, soil_type))
+
+
+@app.get("/api/shops/nearby")
+@auth()
+def shops_nearby():
+    try:
+        lat = float(request.args.get("lat", g.user.get("latitude") or 13.93))
+        lng = float(request.args.get("lng", g.user.get("longitude") or 75.57))
+    except (ValueError, TypeError):
+        lat, lng = 13.93, 75.57
+    radius = float(request.args.get("radius_km", 25.0))
+    place = soil.nearest_place(lat, lng)
+    stores = soil.demo_stores(lat, lng, radius)
+    for s in stores:
+        s["directions_url"] = f"https://www.google.com/maps/dir/?api=1&destination={s['lat']},{s['lng']}"
+    maps_search_url = f"https://www.google.com/maps/search/agricultural+fertilizer+seed+stores+near+me/@{lat},{lng},13z"
+
+    return jsonify({
+        "ok": True,
+        "place": place,
+        "user_coords": {"lat": lat, "lng": lng},
+        "radius_km": radius,
+        "stores": stores,
+        "google_maps_search_url": maps_search_url
+    })
+
+
+@app.get("/api/products/recommendations")
+def product_recommendations():
+    ph = num(request.args.get("ph"), "ph", 0, 14, False)
+    crop = request.args.get("crop", "Rice")
+    category = request.args.get("category", "all")
+    items = soil.curated_online_products(ph, crop, category)
+    return jsonify({
+        "ok": True,
+        "ph": ph,
+        "crop": crop,
+        "category": category,
+        "products": items,
+        "disclaimer": "Verify product suitability and application dosages with your local agronomist before purchasing."
+    })
 
 
 @app.post("/api/sensor/ingest")
@@ -995,7 +1565,9 @@ def sensor_ingest():
         raise ApiError("Unknown device key", 401)
     b = body()
     ph = num(b.get("ph"), "ph", 0, 14)
-    _save_reading(dev["user_id"], ph, num(b.get("moisture"), "moisture", 0, 100, False), num(b.get("temperature"), "temperature", -20, 80, False), "sensor")
+    crop = text(b.get("crop") or "Rice", "crop", 40, False)
+    soil_type = text(b.get("soil_type") or "Red sandy loam", "soil_type", 50, False)
+    _save_reading(dev["user_id"], ph, num(b.get("moisture"), "moisture", 0, 100, False), num(b.get("temperature"), "temperature", -20, 80, False), "sensor", crop, soil_type)
     return jsonify({"ok": True})
 
 
@@ -1003,7 +1575,9 @@ def sensor_ingest():
 @auth("farmer")
 def sensor_manual():
     b = body()
-    _save_reading(g.user["id"], num(b.get("ph"), "ph", 0, 14), num(b.get("moisture"), "moisture", 0, 100, False), None, "manual")
+    crop = text(b.get("crop") or "Rice", "crop", 40, False)
+    soil_type = text(b.get("soil_type") or "Red sandy loam", "soil_type", 50, False)
+    _save_reading(g.user["id"], num(b.get("ph"), "ph", 0, 14), num(b.get("moisture"), "moisture", 0, 100, False), None, "manual", crop, soil_type)
     return jsonify({"ok": True})
 
 
@@ -1211,7 +1785,331 @@ def admin_order_status(oid):
     return jsonify({"ok": True})
 
 
+# ------------------------------------------------------------------ Government Schemes & Central Crop Insurance
+GOVT_SCHEMES = [
+    {
+        "id": "pmfby",
+        "name": "Pradhan Mantri Fasal Bima Yojana (PMFBY)",
+        "name_local": "ಪ್ರಧಾನ ಮಂತ್ರಿ ಫಸಲ್ ಬಿಮಾ ಯೋಜನೆ",
+        "category": "insurance",
+        "category_label": "Crop Insurance",
+        "authority": "Ministry of Agriculture & Farmers Welfare, Govt of India",
+        "level": "Central Scheme",
+        "badge": "Central Crop Insurance",
+        "premium_rate": "1.5% - 2% (5% for Commercial/Horticulture)",
+        "tagline": "Comprehensive risk insurance for standing, harvested, and localized calamity crop damage.",
+        "description": "PMFBY provides complete financial support to farmers suffering crop loss/damage arising out of unforeseen events (drought, dry spells, flood, inundation, pests & diseases, landslide, natural fire, hailstorm, cyclone). The farmer pays an extremely low nominal premium (1.5% for Rabi, 2% for Kharif, 5% for horticultural/commercial crops), while the Central & State Governments bear the entire remaining balance (95% - 98.5%).",
+        "key_benefits": [
+            "Ultra-low farmer premium: 2% for Kharif (Rice, Maize, Cotton), 1.5% for Rabi (Wheat), 5% for Horticultural (Tomato, Onion, Sugarcane, Potato).",
+            "Govt subsidizes 95% to 98.5% of total actuarial premium.",
+            "Covers prevented sowing, standing crop loss, post-harvest losses up to 14 days for unseasonal rains, and localized hailstorms/landslides.",
+            "Fast claim settlement via satellite imagery, remote sensing drones, and Crop Insurance mobile app."
+        ],
+        "eligibility": [
+            "All farmers including sharecroppers and tenant farmers growing notified crops in notified areas.",
+            "Both loanee farmers (KCC) and non-loanee farmers are eligible."
+        ],
+        "documents": [
+            "Aadhaar Card",
+            "Land RTC / Pahani / Land Possession Certificate",
+            "Bank Passbook (Aadhaar linked)",
+            "Crop Sowing Certificate / Self-Declaration from Village Accountant"
+        ],
+        "how_to_apply": "Apply online at pmfby.gov.in, or visit nearest Common Service Centre (CSC), Village Panchayat, or bank branch where you have a KCC account. Report crop loss within 72 hours via 14447.",
+        "portal_url": "https://pmfby.gov.in",
+        "portal_label": "PMFBY Official Portal",
+        "helpline": "14447 (Toll-Free Crop Insurance Helpline)",
+        "crops": ["Rice", "Wheat", "Tomato", "Onion", "Cotton", "Sugarcane", "Maize", "Potato"]
+    },
+    {
+        "id": "pmkisan",
+        "name": "Pradhan Mantri Kisan Samman Nidhi (PM-KISAN)",
+        "name_local": "ಪಿಎಂ-ಕಿಸಾನ್ ಸಮ್ಮಾನ್ ನಿಧಿ",
+        "category": "financial",
+        "category_label": "Income Support",
+        "authority": "Department of Agriculture & Farmers Welfare, Govt of India",
+        "level": "Central Scheme (100% Central)",
+        "badge": "₹6,000 / Year Direct DBT",
+        "premium_rate": "100% Free / Direct Transfer",
+        "tagline": "Assured direct cash income support of ₹6,000 annually in 3 installments.",
+        "description": "PM-KISAN provides direct income support of ₹6,000 per year to all landholding farmer families across India. The financial benefit is transferred in three equal installments of ₹2,000 every 4 months directly into the Aadhaar-seeded bank accounts of beneficiary farmers.",
+        "key_benefits": [
+            "₹6,000 per year deposited directly into bank account via DBT.",
+            "Distributed in 3 installments of ₹2,000 every 4 months (April-July, August-November, December-March).",
+            "Zero middleman deduction, zero processing fees.",
+            "Over 11 Crore Indian farmers currently benefit."
+        ],
+        "eligibility": [
+            "All landholder farmer families with cultivable landholding in their names.",
+            "E-KYC completed with Aadhaar-linked mobile."
+        ],
+        "documents": [
+            "Aadhaar Card with linked mobile number",
+            "Land ownership papers (RTC / Pahani / Khata number)",
+            "Bank account passbook (Aadhaar NPCI active)"
+        ],
+        "how_to_apply": "Register on pmkisan.gov.in under 'Farmers Corner' → 'New Farmer Registration', or visit your local Raitha Samparka Kendra / CSC Centre.",
+        "portal_url": "https://pmkisan.gov.in",
+        "portal_label": "PM-KISAN Portal",
+        "helpline": "155261 / 1800-115-526 (Toll-Free)",
+        "crops": ["all"]
+    },
+    {
+        "id": "kcc",
+        "name": "Kisan Credit Card (KCC) Scheme",
+        "name_local": "ಕಿಸಾನ್ ಕ್ರೆಡಿಟ್ ಕಾರ್ಡ್",
+        "category": "financial",
+        "category_label": "Credit & Loans",
+        "authority": "Ministry of Finance & Ministry of Agriculture",
+        "level": "Central Scheme",
+        "badge": "4% Subsidized Interest",
+        "premium_rate": "Subsidized Interest Rate",
+        "tagline": "Hassle-free crop loans and working capital at 4% effective interest rate.",
+        "description": "Kisan Credit Card gives farmers adequate and timely institutional credit for their cultivation expenses, crop maintenance, post-harvest costs, and allied agricultural activities (dairy, animal husbandry, poultry). With prompt repayment, the interest rate drops from 7% to just 4% per annum.",
+        "key_benefits": [
+            "Effective interest rate of only 4% per year (with 3% prompt repayment incentive).",
+            "Collateral-free agricultural loan up to ₹1,60,000.",
+            "Total credit limit up to ₹3,00,000 under interest subvention scheme.",
+            "Single revolving line of credit valid for 5 years with flexible withdrawal and repayment."
+        ],
+        "eligibility": [
+            "Individual farmers, joint cultivators, tenant farmers, sharecroppers, and self-help groups."
+        ],
+        "documents": [
+            "Aadhaar Card & PAN Card",
+            "Land Record (RTC / Pahani)",
+            "Cropping pattern proof / Sowing certificate",
+            "Two passport size photos"
+        ],
+        "how_to_apply": "Apply through any nationalized, rural, or cooperative bank branch, or online via bank portals and myscheme.gov.in.",
+        "portal_url": "https://myscheme.gov.in/schemes/kcc",
+        "portal_label": "KCC Application Guide",
+        "helpline": "1800-180-1551 (Kisan Call Centre)",
+        "crops": ["all"]
+    },
+    {
+        "id": "pmksy",
+        "name": "Pradhan Mantri Krishi Sinchayee Yojana (PMKSY) - Per Drop More Crop",
+        "name_local": "ಪ್ರಧಾನ ಮಂತ್ರಿ ಕೃಷಿ ಸಿಂಚಾಯಿ ಯೋಜನೆ",
+        "category": "irrigation",
+        "category_label": "Micro Irrigation Subsidy",
+        "authority": "Ministry of Agriculture & Farmers Welfare",
+        "level": "Centrally Sponsored Scheme",
+        "badge": "Up to 55% Subsidy",
+        "premium_rate": "45% - 55% Equipment Subsidy",
+        "tagline": "Save water and maximize crop yields with subsidized Drip & Sprinkler irrigation.",
+        "description": "PMKSY promotes micro-irrigation technologies (Drip & Sprinkler Systems) to conserve water, reduce electricity consumption, prevent soil erosion, and increase farm productivity. Small and marginal farmers receive 55% financial subsidy on total system cost, while other farmers receive 45%.",
+        "key_benefits": [
+            "55% government subsidy for Small & Marginal farmers (up to 5 acres).",
+            "45% government subsidy for other farmers.",
+            "Saves 40% to 50% water compared to conventional flood irrigation.",
+            "Boosts crop yield by 20% to 35% with uniform fertigation."
+        ],
+        "eligibility": [
+            "All farmers with an assured water source (borewell, open well, canal, river, or farm pond)."
+        ],
+        "documents": [
+            "Aadhaar Card",
+            "RTC / Land documents",
+            "Water source certificate / Borewell electricity bill",
+            "Bank passbook"
+        ],
+        "how_to_apply": "Contact your District Department of Horticulture / Agriculture or Raitha Samparka Kendra to apply and get certified vendor quotes.",
+        "portal_url": "https://pmksy.gov.in",
+        "portal_label": "PMKSY Official Portal",
+        "helpline": "1800-180-1551",
+        "crops": ["Tomato", "Onion", "Sugarcane", "Cotton", "Maize", "Potato"]
+    },
+    {
+        "id": "smam",
+        "name": "Sub-Mission on Agricultural Mechanization (SMAM)",
+        "name_local": "ಕೃಷಿ ಯಾಂತ್ರೀಕರಣ ಉಪ-ಅಭಿಯಾನ",
+        "category": "machinery",
+        "category_label": "Farm Machinery Subsidy",
+        "authority": "Ministry of Agriculture & Farmers Welfare",
+        "level": "Central Scheme",
+        "badge": "40% - 50% Subsidy",
+        "premium_rate": "40% - 50% Capital Subsidy",
+        "tagline": "Subsidies on Tractors, Power Tillers, Rotavators & Drone Sprayers.",
+        "description": "SMAM helps farmers adopt modern farm mechanization to overcome labor shortages, decrease cost of cultivation, and increase operational timeliness. The scheme offers 40% to 50% subsidies on tractors, rotavators, power tillers, threshers, and drone sprayers.",
+        "key_benefits": [
+            "40% to 50% subsidy on procurement of farm machinery.",
+            "Subsidies on Tractors (up to ₹1.25 Lakh), Power Tillers, Seed Drills, Rotavators, Harvesters.",
+            "Special incentives for women, SC/ST, and small/marginal farmers.",
+            "Subsidies up to ₹10 Lakh for establishing Custom Hiring Centres (CHC)."
+        ],
+        "eligibility": [
+            "Individual farmers and Farmer Producer Organisations (FPOs)."
+        ],
+        "documents": [
+            "Aadhaar Card & Caste Certificate (if applicable)",
+            "Land RTC / Pahani",
+            "Quotation from authorized machinery dealer",
+            "Bank Passbook copy"
+        ],
+        "how_to_apply": "Register online at agrimachinery.nic.in under Farmer Registration, upload dealer quotation and land documents.",
+        "portal_url": "https://agrimachinery.nic.in",
+        "portal_label": "SMAM Direct Portal",
+        "helpline": "011-23381012 / Kisan Call Centre 1800-180-1551",
+        "crops": ["all"]
+    },
+    {
+        "id": "shc",
+        "name": "Soil Health Card (SHC) Scheme",
+        "name_local": "ಮಣ್ಣಿನ ಆರೋಗ್ಯ ಕಾರ್ಡ್ ಯೋಜನೆ",
+        "category": "irrigation",
+        "category_label": "Soil Health & Fertilizer",
+        "authority": "Ministry of Agriculture & Farmers Welfare",
+        "level": "Central Scheme",
+        "badge": "100% Free Soil Testing",
+        "premium_rate": "Free Service",
+        "tagline": "Free soil sample testing and optimal fertilizer dosage guidelines every 2 years.",
+        "description": "Under the Soil Health Card Scheme, government soil testing labs collect soil samples from farmers' fields and evaluate 12 physical-chemical parameters: Nitrogen (N), Phosphorus (P), Potassium (K), Sulphur (S), Zinc (Zn), Iron (Fe), Copper (Cu), Manganese (Mn), Boron (Bo), pH, Electrical Conductivity (EC), and Organic Carbon (OC). Farmers receive customized dosage advice to reduce unnecessary chemical fertilizer costs.",
+        "key_benefits": [
+            "100% Free testing every 2 years for all registered farmers.",
+            "Saves 15% to 25% on fertilizer expenses by avoiding over-application.",
+            "Helps restore natural soil fertility and prevents soil degradation.",
+            "Direct crop-specific fertilizer recommendations."
+        ],
+        "eligibility": [
+            "All farmers holding agricultural land in India."
+        ],
+        "documents": [
+            "Land RTC / Survey Number",
+            "Farmer mobile number & Aadhaar"
+        ],
+        "how_to_apply": "Visit the nearest Raitha Samparka Kendra or Krishi Vigyan Kendra (KVK) to request soil sample collection, or track your card online at soilhealth.dac.gov.in.",
+        "portal_url": "https://soilhealth.dac.gov.in",
+        "portal_label": "Soil Health Portal",
+        "helpline": "1800-180-1551",
+        "crops": ["all"]
+    },
+    {
+        "id": "raithasiri",
+        "name": "Karnataka Raitha Siri Scheme",
+        "name_local": "ಕರ್ನಾಟಕ ರೈತ ಸಿರಿ ಯೋಜನೆ",
+        "category": "financial",
+        "category_label": "State Millet Incentive",
+        "authority": "Department of Agriculture, Govt of Karnataka",
+        "level": "State Scheme (Karnataka)",
+        "badge": "₹10,000 / Hectare Incentive",
+        "premium_rate": "Direct Bank Deposit",
+        "tagline": "Financial grant for cultivating millets (Siri Dhanya / Nutri-cereals).",
+        "description": "To promote climate-resilient millet cultivation and farmer income in Karnataka, Raitha Siri provides ₹10,000 per hectare (up to 2 hectares) directly into the farmer's bank account for cultivating millets such as Ragi, Jowar, Bajra, Foxtail Millet (Navane), Little Millet (Same), and Kodo Millet (Haraka).",
+        "key_benefits": [
+            "₹10,000/ha direct financial incentive transferred to bank account.",
+            "Covers major Karnataka millet crops (Ragi, Navane, Same, Haraka, Baragu).",
+            "Low water requirement and high market demand."
+        ],
+        "eligibility": [
+            "Farmers growing designated millets in Karnataka with verified crop survey in e-Kisan / FID."
+        ],
+        "documents": [
+            "Aadhaar Card with FID (Farmer ID)",
+            "Pahani / RTC with crop recorded in Karnataka Crop Survey",
+            "Bank passbook"
+        ],
+        "how_to_apply": "Ensure crop is registered in Karnataka Crop Survey app, then visit Raitha Samparka Kendra (RSK) or apply via raitamitra.karnataka.gov.in.",
+        "portal_url": "https://raitamitra.karnataka.gov.in",
+        "portal_label": "Karnataka Raita Mitra",
+        "helpline": "1800-425-3553 (Raitha Sahayavani)",
+        "crops": ["Maize", "Rice"]
+    },
+    {
+        "id": "enam",
+        "name": "National Agriculture Market (e-NAM)",
+        "name_local": "ಇ-ನ್ಯಾಮ್ ರಾಷ್ಟ್ರೀಯ ಕೃಷಿ ಮಾರುಕಟ್ಟೆ",
+        "category": "market",
+        "category_label": "Pan-India Trading",
+        "authority": "Small Farmers Agribusiness Consortium (SFAC), Govt of India",
+        "level": "Pan-India Central Platform",
+        "badge": "Direct National Mandis",
+        "premium_rate": "Zero Commission",
+        "tagline": "Connect with buyers across 1,360+ APMC mandis in 23 States.",
+        "description": "e-NAM is a pan-India electronic trading portal that networks existing APMC mandis to create a unified national market for agricultural commodities. Promotes better price discovery through transparent auction and online payment directly to farmer accounts.",
+        "key_benefits": [
+            "Sell to verified buyers across India without traveling.",
+            "Electronic weighment and quality assaying at Mandi gates.",
+            "Direct online payment into farmer bank account.",
+            "Zero commission agent exploitation."
+        ],
+        "eligibility": [
+            "All farmers bringing produce to e-NAM linked APMCs."
+        ],
+        "documents": [
+            "Aadhaar Card",
+            "Bank Passbook copy",
+            "Mobile number"
+        ],
+        "how_to_apply": "Register at enam.gov.in or directly at the gate of any e-NAM enabled APMC yard.",
+        "portal_url": "https://enam.gov.in",
+        "portal_label": "e-NAM Portal",
+        "helpline": "1800-270-0224 (Toll-Free)",
+        "crops": ["all"]
+    }
+]
+
+PMFBY_CROP_RATES = {
+    "Rice": {"season": "Kharif", "rate_pct": 2.0, "avg_cost_per_acre": 28000},
+    "Wheat": {"season": "Rabi", "rate_pct": 1.5, "avg_cost_per_acre": 24000},
+    "Tomato": {"season": "Commercial/Horticulture", "rate_pct": 5.0, "avg_cost_per_acre": 35000},
+    "Onion": {"season": "Commercial/Horticulture", "rate_pct": 5.0, "avg_cost_per_acre": 32000},
+    "Cotton": {"season": "Kharif", "rate_pct": 2.0, "avg_cost_per_acre": 30000},
+    "Sugarcane": {"season": "Commercial/Horticulture", "rate_pct": 5.0, "avg_cost_per_acre": 45000},
+    "Maize": {"season": "Kharif", "rate_pct": 2.0, "avg_cost_per_acre": 22000},
+    "Potato": {"season": "Rabi/Horticulture", "rate_pct": 5.0, "avg_cost_per_acre": 38000},
+}
+
+@app.get("/api/schemes")
+def get_schemes():
+    crop = request.args.get("crop", "").strip()
+    category = request.args.get("category", "").strip().lower()
+
+    filtered = GOVT_SCHEMES
+    if category and category != "all":
+        filtered = [s for s in filtered if s["category"] == category]
+    if crop:
+        filtered = [s for s in filtered if "all" in s["crops"] or crop in s["crops"]]
+
+    insurance_calc = None
+    calc_crop = crop or "Rice"
+    if calc_crop in PMFBY_CROP_RATES:
+        info = PMFBY_CROP_RATES[calc_crop]
+        try:
+            acres = float(request.args.get("acres", 2.0) or 2.0)
+        except (ValueError, TypeError):
+            acres = 2.0
+        sum_insured = round(info["avg_cost_per_acre"] * acres)
+        farmer_premium = round(sum_insured * (info["rate_pct"] / 100.0))
+        govt_subsidy = round(sum_insured * (15.0 / 100.0) - farmer_premium)
+        insurance_calc = {
+            "crop": calc_crop,
+            "season": info["season"],
+            "acres": acres,
+            "sum_insured": sum_insured,
+            "rate_pct": info["rate_pct"],
+            "farmer_premium": farmer_premium,
+            "govt_subsidy_share": max(govt_subsidy, farmer_premium * 3),
+            "guarantee": "Protection against unseasonal rain, drought, flood, hailstorm, pest attack",
+            "helpline": "14447"
+        }
+
+    return jsonify({
+        "schemes": filtered,
+        "total": len(filtered),
+        "insurance_rates": PMFBY_CROP_RATES,
+        "insurance_calc": insurance_calc,
+        "helplines": [
+            {"name": "National Crop Insurance Helpline (PMFBY)", "phone": "14447", "note": "24x7 Toll-Free · Intimate crop damage within 72 hrs"},
+            {"name": "Kisan Call Centre (Govt of India)", "phone": "1800-180-1551", "note": "Toll-Free · 6 AM to 10 PM daily in 22 languages"},
+            {"name": "Karnataka Raitha Sahayavani", "phone": "1800-425-3553", "note": "Karnataka State Agriculture & RSK Support"}
+        ]
+    })
+
+
 init_db()
+_migrate_otp_table()          # idempotent: adds rate-limit columns to existing DBs (uses direct sqlite, no app context needed)
+_migrate_sensor_table()       # idempotent: adds crop & soil_type columns to sensor_readings
 if __name__ == "__main__":
     from seed import seed
     seed()

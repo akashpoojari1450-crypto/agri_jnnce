@@ -24,7 +24,12 @@ UPLOAD_DIR = os.environ.get("UPLOAD_DIR", os.path.join(ROOT, "uploads"))
 FRONTEND_DIR = os.path.join(ROOT, "frontend")
 
 JWT_SECRET = os.environ.get("JWT_SECRET", "dev-secret-change-me-0123456789abcdef-xyz")
-DEMO_MODE = os.environ.get("DEMO_MODE", "1") == "1"            # show OTP in API response
+DEMO_MODE = os.environ.get("DEMO_MODE", "0") == "1"            # True → show OTP in API response & enable demo logins
+FAST2SMS_KEY = os.environ.get("FAST2SMS_KEY", "")              # Fast2SMS bulk-API key (required when DEMO_MODE=0 and SMS_PROVIDER=fast2sms)
+SMS_PROVIDER = os.environ.get("SMS_PROVIDER", "twilio")         # "twilio" | "fast2sms"  — swap without changing any other code
+TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID", "")  # ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+TWILIO_AUTH_TOKEN  = os.environ.get("TWILIO_AUTH_TOKEN", "")   # from Twilio Console → Account Info
+TWILIO_FROM        = os.environ.get("TWILIO_FROM", "")         # +1XXXXXXXXXX or Messaging Service SID
 AUTO_VERIFY_BUYERS = os.environ.get("AUTO_VERIFY_BUYERS", "1") == "1"
 PAYMENT_SANDBOX_SECRET = os.environ.get("PAYMENT_SANDBOX_SECRET", "sandbox-secret-change-me")
 
