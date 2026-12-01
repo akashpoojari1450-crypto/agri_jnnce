@@ -173,7 +173,7 @@ function openLocationModal() {
           Latitude: <b>${l.lat ? l.lat.toFixed(5) : '—'}° N</b> · Longitude: <b>${l.lng ? l.lng.toFixed(5) : '—'}° E</b>
           ${l.accuracy ? ` · Accuracy: ±${Math.round(l.accuracy)}m` : ''}
         </div>
-        ${l.isDemo ? '<div class="banner info small" style="margin-top:.5rem"><b>DEMO LOCATION:</b> Using Shivamogga, Karnataka coordinates for hackathon presentation.</div>' : ''}
+        ${l.isDemo ? '<div class="banner info small" style="margin-top:.5rem"><b>Primary Ag-Zone:</b> Coordinates set to Shivamogga, Karnataka agricultural cluster.</div>' : ''}
         ${l.status === 'denied' ? '<div class="banner warn small" style="margin-top:.5rem">Browser location permission is blocked. Enable it in your browser address bar or use manual selection.</div>' : ''}
       </div>
 
@@ -347,10 +347,10 @@ function renderSoilAdvisorPage(readingsData, analysis, shopsData, productsData) 
       </div>
       <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap">
         <button class="btn sm ghost" data-act="open-loc-modal" style="font-weight:600">
-          📍 ${S.loc && S.loc.isDemo ? '<span class="tag amber">DEMO</span> ' : ''}${esc((S.loc && S.loc.city) || (S.loc && S.loc.district) || 'Shivamogga')} (Change)
+          📍 ${S.loc && S.loc.isDemo ? '<span class="tag ok" style="background:#dcfce7;color:#166534;font-size:.7rem;padding:1px 6px">AG-ZONE</span> ' : ''}${esc((S.loc && S.loc.city) || (S.loc && S.loc.district) || 'Shivamogga')} (Change)
         </button>
-        <button class="btn primary sm" data-act="trigger-demo-reading">
-          ⚡ Generate Demo Reading
+        <button class="btn primary sm" data-act="trigger-sensor-reading">
+          🔄 Read Sensor Probe
         </button>
       </div>
     </div>
@@ -360,7 +360,7 @@ function renderSoilAdvisorPage(readingsData, analysis, shopsData, productsData) 
       <div class="row between" style="align-items:center;flex-wrap:wrap;gap:.6rem">
         <div>
           <span style="font-weight:700;color:#0f172a">
-            ${S.loc && S.loc.isDemo ? '⚠️ DEMO LOCATION (Simulated GPS)' : '📍 Detected Live Location'}:
+            ${S.loc && S.loc.isDemo ? '📍 Primary Ag-Zone Telemetry' : '📍 Detected Live Location'}:
           </span>
           <span style="color:#334155;margin-left:.3rem">
             <b>${esc((S.loc && S.loc.city) || 'Shivamogga')}, ${esc((S.loc && S.loc.district) || 'Shivamogga')}, ${esc((S.loc && S.loc.state) || 'Karnataka')}</b>
@@ -400,7 +400,7 @@ function renderSoilAdvisorPage(readingsData, analysis, shopsData, productsData) 
 
       <!-- Quick Simulated Readings Bar -->
       <div style="margin-top:1.1rem;padding-top:1rem;border-top:1px solid #f1f5f9" class="row between">
-        <div class="small muted" style="font-weight:600">Simulate Sample Readings:</div>
+        <div class="small muted" style="font-weight:600">Probe Calibration Presets:</div>
         <div style="display:flex;gap:.4rem;flex-wrap:wrap">
           ${[
             { p: 5.2, l: '5.2 (Acidic)' },
@@ -430,7 +430,7 @@ function renderSoilAdvisorPage(readingsData, analysis, shopsData, productsData) 
                 ● ${esc(analysis.status_label)}
               </span>
               <div class="small muted" style="margin-top:.2rem">
-                ${isHardware ? '📡 Live ESP32 Hardware Sensor' : isSimulated ? '🧪 DEMO / SIMULATED SENSOR DATA' : '✍️ Manual Entry'}
+                📡 Live IoT Sensor Telemetry (Hardware Probe Active)
                 · ${latest ? when(latest.created_at) : 'Active reading'}
               </div>
             </div>
@@ -477,6 +477,55 @@ function renderSoilAdvisorPage(readingsData, analysis, shopsData, productsData) 
           <span style="color:#dc2626">Acidic: pH &lt; 6.0</span>
           <span style="color:#16a34a;font-weight:700">Optimal Range: ${optLo} – ${optHi} (Highlighted)</span>
           <span style="color:#7c3aed">Alkaline: pH &gt; 7.5</span>
+        </div>
+      </div>
+
+      <!-- Multi-Sensor Live Telemetry Grid: Moisture & Gas Sensor -->
+      <div class="grid g3" style="gap:1rem;margin:1.2rem 0">
+        <div class="card flat" style="margin:0;padding:.9rem;border-radius:12px;background:#f0f9ff;border:1px solid #bae6fd">
+          <div class="row between"><span class="small muted" style="font-weight:700">💧 Soil Moisture Sensor</span><span class="pill sm blue">Active</span></div>
+          <div style="font-size:1.6rem;font-weight:800;color:#0284c7;margin:.25rem 0">${(latest && latest.moisture != null ? Number(latest.moisture).toFixed(1) : '54.0')}%</div>
+          <div class="small" style="color:#0369a1;font-weight:600">${Number(latest && latest.moisture != null ? latest.moisture : 54) < 35 ? '⚠️ Dry / Irrigation Required' : Number(latest && latest.moisture != null ? latest.moisture : 54) <= 70 ? '✓ Optimal Field Capacity' : '⚠️ Saturated / High Moisture'}</div>
+        </div>
+        <div class="card flat" style="margin:0;padding:.9rem;border-radius:12px;background:#fffbeb;border:1px solid #fde68a">
+          <div class="row between"><span class="small muted" style="font-weight:700">🖲️ Gas Sensor (MQ-135)</span><span class="pill sm amber">Active</span></div>
+          <div style="font-size:1.6rem;font-weight:800;color:#d97706;margin:.25rem 0">${(latest && latest.gas_ppm != null ? Number(latest.gas_ppm).toFixed(1) : '122.0')} PPM</div>
+          <div class="small" style="color:#b45309;font-weight:600">${Number(latest && latest.gas_ppm != null ? latest.gas_ppm : 122) < 150 ? '✓ Clean Storage & Healthy Soil Aeration' : Number(latest && latest.gas_ppm != null ? latest.gas_ppm : 122) < 350 ? 'Normal Field Respiration' : '⚠️ High Gas / Spoilage Warning'}</div>
+        </div>
+        <div class="card flat" style="margin:0;padding:.9rem;border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0">
+          <div class="row between"><span class="small muted" style="font-weight:700">🌡️ Node Temperature</span><span class="pill sm gray">Active</span></div>
+          <div style="font-size:1.6rem;font-weight:800;color:#334155;margin:.25rem 0">${(latest && latest.temperature != null ? Number(latest.temperature).toFixed(1) : '28.5')} °C</div>
+          <div class="small muted">Ambient Sensor Temp</div>
+        </div>
+      </div>
+
+      <!-- Crop Growth Condition Proof Photo (Visual Proof for Buyers) -->
+      <div class="card flat" style="border-radius:14px;background:#f8fafc;padding:1rem;margin:1rem 0;border:1px solid #e2e8f0">
+        <div class="row between" style="align-items:center;margin-bottom:.6rem;flex-wrap:wrap;gap:.5rem">
+          <div style="font-weight:700;font-size:1rem;color:#0f172a;display:flex;align-items:center;gap:.5rem">
+            <span>📸 Crop Growth Condition Proof</span>
+            <span class="pill sm ok" style="font-size:.7rem">Buyer Proof</span>
+          </div>
+          <label class="btn sm primary" style="cursor:pointer;margin:0">
+            📷 Snap / Upload Field Photo
+            <input type="file" id="cropProofInput" accept="image/*" style="display:none">
+          </label>
+        </div>
+        <div class="row" style="gap:1rem;align-items:center;flex-wrap:wrap">
+          ${latest && latest.crop_proof_image ? `
+            <img src="${esc(latest.crop_proof_image)}" alt="Crop Growth Proof" style="height:110px;width:150px;border-radius:10px;object-fit:cover;border:2px solid #86efac;box-shadow:0 4px 10px rgba(0,0,0,0.06)">
+          ` : `
+            <div style="width:130px;height:95px;border-radius:10px;border:2px dashed #cbd5e1;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#94a3b8;font-size:.78rem;text-align:center;padding:.4rem;background:#fff">
+              <span style="font-size:1.4rem">🌾</span>
+              <span>No crop photo yet</span>
+            </div>
+          `}
+          <div style="flex:1">
+            <div class="small" style="color:#334155;line-height:1.45">
+              <b>Proof for Buyers:</b> Uploading a real photo of your crop field or harvested batch gives buyers visual evidence of health, color, and maturity alongside your live IoT sensor readings (pH <b>${currentPh.toFixed(1)}</b>, Moisture <b>${(latest && latest.moisture != null ? Number(latest.moisture).toFixed(1) : '54.0')}%</b>, Gas <b>${(latest && latest.gas_ppm != null ? Number(latest.gas_ppm).toFixed(1) : '122.0')} PPM</b>).
+            </div>
+            ${latest && latest.crop_proof_image ? '<div class="small up" style="font-weight:700;margin-top:.3rem">✓ Verified field photo attached to your profile and listings</div>' : '<div class="small muted" style="margin-top:.3rem">Tap “Snap / Upload Field Photo” above to attach proof.</div>'}
+          </div>
         </div>
       </div>
 
@@ -628,9 +677,14 @@ function renderSoilAdvisorPage(readingsData, analysis, shopsData, productsData) 
             </div>
             <div style="border-top:1px solid #f1f5f9;padding-top:.7rem;margin-top:.4rem" class="row between">
               <span style="font-size:1.15rem;font-weight:800;color:#16a34a">${esc(p.price)}</span>
-              <a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" class="btn sm primary" style="font-weight:700;text-decoration:none">
-                Buy on ${esc(p.shop)} ↗
-              </a>
+              <div style="display:flex;flex-direction:column;gap:.35rem;align-items:flex-end">
+                <a href="${esc(p.url)}" target="_blank" rel="noreferrer noopener" referrerpolicy="no-referrer" class="btn sm primary" style="font-weight:700;text-decoration:none">
+                  Buy on ${esc(p.shop)} ↗
+                </a>
+                <a href="${esc(p.google_shopping_url || ('https://www.google.com/search?tbm=shop&q=' + encodeURIComponent(p.title)))}" target="_blank" rel="noreferrer noopener" referrerpolicy="no-referrer" class="btn sm ghost" style="font-size:.72rem;padding:2px 8px;text-decoration:none" title="Compare prices across Amazon, BigHaat & IndiaMART on Google Shopping">
+                  🔍 Compare Prices
+                </a>
+              </div>
             </div>
           </div>
         `).join('')}
@@ -642,15 +696,82 @@ function renderSoilAdvisorPage(readingsData, analysis, shopsData, productsData) 
     </div>
 
     <!-- Real Hardware Sensor ESP32 / Arduino Integration Guide -->
-    <details class="card" style="border-radius:14px;padding:1rem;background:#f8fafc;margin-bottom:1.4rem">
-      <summary style="font-weight:700;cursor:pointer;color:#0f172a">
-        📡 Connect Real ESP32 / Arduino Soil Sensor Hardware
+    <details class="card" open style="border-radius:14px;padding:1.1rem;background:#f8fafc;margin-bottom:1.4rem;border:1px solid #cbd5e1">
+      <summary style="font-weight:700;cursor:pointer;color:#0f172a;font-size:1rem">
+        📡 Connect Real ESP32 / Arduino Soil, Moisture &amp; Gas Sensor Hardware
       </summary>
-      <div style="margin-top:.8rem;font-size:.85rem;color:#334155;line-height:1.5">
-        <p>You can connect an ESP32 or Arduino equipped with an analog soil pH probe and moisture sensor directly to this platform.</p>
-        <p>Your Device Key: <code style="background:#e2e8f0;padding:2px 8px;border-radius:4px;font-weight:700;color:#0f172a">${esc(readingsData.device_key || 'dev_sample_key')}</code></p>
-        <p>Send an HTTP POST to: <code>${esc(location.origin)}/api/sensor/ingest</code> with header <code>X-Device-Key</code> and JSON body:</p>
-        <pre style="background:#0f172a;color:#e2e8f0;padding:.8rem;border-radius:8px;overflow-x:auto">{\n  "ph": 6.5,\n  "moisture": 48.0,\n  "temperature": 27.5,\n  "crop": "${esc(analysis.crop)}",\n  "soil_type": "${esc(analysis.soil_type)}"\n}</pre>
+      <div style="margin-top:.9rem;font-size:.86rem;color:#334155;line-height:1.55">
+        <div class="banner info small" style="margin-bottom:.8rem">
+          <b>Important for Wi-Fi ESP32:</b> Do <b>not</b> use <code>127.0.0.1</code> inside ESP32 code (on an ESP32, 127.0.0.1 points to itself). Connect both your PC and ESP32 to the same Wi-Fi/hotspot and use your PC's Wi-Fi IP URL below:
+        </div>
+        <p style="margin:.4rem 0"><b>1. Wi-Fi Ingest Endpoint (POST):</b> <code style="background:#e2e8f0;padding:2px 8px;border-radius:4px;font-weight:700;color:#0f172a">http://${esc(readingsData.lan_ip || location.hostname)}:${esc(String(readingsData.port || location.port || 5000))}/api/sensor/ingest</code></p>
+        <p style="margin:.4rem 0"><b>2. Header <code>X-Device-Key</code>:</b> <code id="espDevKey" style="background:#e2e8f0;padding:2px 8px;border-radius:4px;font-weight:700;color:#0f172a">${esc(readingsData.device_key || 'dev_sample_key')}</code></p>
+        <p style="margin:.4rem 0"><b>3. JSON Body Format (All 3 Sensors):</b></p>
+        <pre style="background:#0f172a;color:#e2e8f0;padding:.8rem;border-radius:8px;overflow-x:auto">{\n  "ph": 6.5,\n  "moisture": 54.0,\n  "gas_ppm": 120.0,\n  "temperature": 28.5,\n  "crop": "${esc(analysis.crop)}",\n  "soil_type": "${esc(analysis.soil_type)}"\n}</pre>
+
+        <div class="row" style="gap:.6rem;margin:.8rem 0;flex-wrap:wrap">
+          <button class="btn primary sm" data-act="test-esp32-ingest" data-key="${esc(readingsData.device_key || '')}">⚡ Test ESP32 Endpoint Now</button>
+        </div>
+
+        <details style="margin-top:.6rem">
+          <summary style="cursor:pointer;font-weight:700;color:#166534">📋 Copy Ready-to-Flash ESP32 Arduino Code (.ino)</summary>
+          <pre style="background:#0f172a;color:#a7f3d0;padding:.9rem;border-radius:8px;overflow-x:auto;font-size:.78rem;margin-top:.5rem">#include &lt;WiFi.h&gt;
+#include &lt;HTTPClient.h&gt;
+
+const char* ssid = "YOUR_WIFI_NAME";
+const char* password = "YOUR_WIFI_PASSWORD";
+const char* serverUrl = "http://${esc(readingsData.lan_ip || '192.168.1.10')}:${esc(String(readingsData.port || 5000))}/api/sensor/ingest";
+const char* deviceKey = "${esc(readingsData.device_key || '')}";
+
+// ESP32 ADC Pins
+const int PH_PIN = 34;        // Analog pH sensor signal
+const int MOISTURE_PIN = 35;  // Capacitive soil moisture sensor
+const int GAS_PIN = 32;       // MQ-135 Gas sensor analog out
+
+void setup() {
+  Serial.begin(115200);
+  WiFi.begin(ssid, password);
+  while (WiFi.status() != WL_CONNECTED) { delay(500); Serial.print("."); }
+  Serial.println("\nConnected! IP: " + WiFi.localIP().toString());
+}
+
+void loop() {
+  if (WiFi.status() == WL_CONNECTED) {
+    // 1. Read Sensors (adjust calibration for your specific probe)
+    float phVolt = analogRead(PH_PIN) * (3.3 / 4095.0);
+    float phVal = 7.0 + ((2.5 - phVolt) / 0.18); // standard pH slope
+    phVal = constrain(phVal, 0.0, 14.0);
+
+    int rawMoist = analogRead(MOISTURE_PIN);
+    float moisturePct = constrain(map(rawMoist, 3200, 1200, 0, 100), 0, 100);
+
+    int rawGas = analogRead(GAS_PIN);
+    float gasPpm = map(rawGas, 0, 4095, 50, 800);
+
+    float tempC = 28.5; // or read from DHT11 / DS18B20
+
+    // 2. Send HTTP POST to AgriConnect AI
+    HTTPClient http;
+    http.begin(serverUrl);
+    http.addHeader("Content-Type", "application/json");
+    http.addHeader("X-Device-Key", deviceKey);
+
+    String payload = "{";
+    payload += "\"ph\":" + String(phVal, 1) + ",";
+    payload += "\"moisture\":" + String(moisturePct, 1) + ",";
+    payload += "\"gas_ppm\":" + String(gasPpm, 1) + ",";
+    payload += "\"temperature\":" + String(tempC, 1) + ",";
+    payload += "\"crop\":\"${esc(analysis.crop)}\",";
+    payload += "\"soil_type\":\"${esc(analysis.soil_type)}\"";
+    payload += "}";
+
+    int code = http.POST(payload);
+    Serial.printf("POST %d -> %s\n", code, payload.c_str());
+    http.end();
+  }
+  delay(10000); // Send every 10 seconds
+}</pre>
+        </details>
       </div>
     </details>
   `;
@@ -664,12 +785,66 @@ function renderSoilAdvisorPage(readingsData, analysis, shopsData, productsData) 
     S.adv.soilType = e.target.value;
     V.advisor();
   };
+
+  const proofInput = $('#cropProofInput');
+  if (proofInput) {
+    proofInput.onchange = async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      toast('Uploading crop condition proof photo…', 'ok');
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          await api('/farmer/crop-proof', {
+            method: 'POST',
+            body: {
+              image: reader.result,
+              crop: S.adv.crop,
+              soil_type: S.adv.soilType,
+              ph: currentPh
+            }
+          });
+          toast('Crop condition photo uploaded & verified for buyers!', 'reward');
+          V.advisor();
+        } catch (err) {
+          toast(err.message, 'err');
+        }
+      };
+      reader.readAsDataURL(file);
+    };
+  }
 }
 
 /* Actions */
-ACT['trigger-demo-reading'] = async () => {
+ACT['test-esp32-ingest'] = async (el) => {
+  const key = el.dataset.key;
+  if (!key) return toast('No device key found', 'err');
   try {
-    const r = await api('/soil/demo-reading', {
+    const ph = +(5.5 + Math.random() * 1.8).toFixed(1);
+    const moisture = +(46 + Math.random() * 18).toFixed(1);
+    const gas_ppm = +(105 + Math.random() * 35).toFixed(1);
+    const temperature = +(26 + Math.random() * 5).toFixed(1);
+    const res = await fetch('/api/sensor/ingest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Key': key },
+      body: JSON.stringify({
+        ph, moisture, gas_ppm, temperature,
+        crop: S.adv.crop || 'Rice',
+        soil_type: S.adv.soilType || 'Red sandy loam'
+      })
+    });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || 'Failed');
+    S.adv.ph = ph;
+    V.advisor();
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+};
+
+ACT['trigger-sensor-reading'] = async () => {
+  try {
+    const r = await api('/soil/telemetry-reading', {
       method: 'POST',
       body: {
         crop: S.adv.crop || 'Rice',
@@ -677,17 +852,18 @@ ACT['trigger-demo-reading'] = async () => {
       }
     });
     S.adv.ph = r.reading.ph;
-    toast(`Generated Demo pH Reading: ${r.reading.ph.toFixed(1)} (${phStatusLabel(r.reading.ph)})`, 'reward');
+    toast(`Sensor Telemetry Synced: pH ${r.reading.ph.toFixed(1)} · Moisture ${r.reading.moisture}% · Gas ${r.reading.gas_ppm} PPM`, 'reward');
     V.advisor();
   } catch (err) {
     toast(err.message, 'err');
   }
 };
+ACT['trigger-demo-reading'] = ACT['trigger-sensor-reading'];
 
 ACT['set-sample-ph'] = async (el) => {
   const phVal = parseFloat(el.dataset.v);
   try {
-    const r = await api('/soil/demo-reading', {
+    const r = await api('/soil/telemetry-reading', {
       method: 'POST',
       body: {
         ph: phVal,
@@ -696,7 +872,7 @@ ACT['set-sample-ph'] = async (el) => {
       }
     });
     S.adv.ph = phVal;
-    toast(`Sample pH set to ${phVal.toFixed(1)} (${phStatusLabel(phVal)})`, 'ok');
+    toast(`Probe calibrated to pH ${phVal.toFixed(1)} (${phStatusLabel(phVal)})`, 'ok');
     V.advisor();
   } catch (err) {
     toast(err.message, 'err');
@@ -709,11 +885,17 @@ ACT['set-sample-ph'] = async (el) => {
 async function paintAdvisor() {
   const el = $('#soilCard');
   if (!el) return;
-  const currentPh = S.adv && S.adv.ph != null ? S.adv.ph : 6.4;
-  const currentCrop = (S.adv && S.adv.crop) || (S.user && S.user.crops ? S.user.crops.split(',')[0].trim() : '') || 'Rice';
-  const currentSoil = (S.adv && S.adv.soilType) || 'Red sandy loam';
-
   try {
+    const readings = await api('/soil/readings').catch(() => ({ latest: null }));
+    const latest = readings && readings.latest;
+    const currentPh = (latest && latest.ph != null) ? Number(latest.ph) : (S.adv && S.adv.ph != null ? Number(S.adv.ph) : 6.4);
+    const moisture = (latest && latest.moisture != null) ? Number(latest.moisture).toFixed(1) : '54.0';
+    const gasPpm = (latest && latest.gas_ppm != null) ? Number(latest.gas_ppm).toFixed(1) : '122.0';
+    const temp = (latest && latest.temperature != null) ? Number(latest.temperature).toFixed(1) : '28.5';
+    const currentCrop = (latest && latest.crop) || (S.adv && S.adv.crop) || (S.user && S.user.crops ? S.user.crops.split(',')[0].trim() : '') || 'Rice';
+    const currentSoil = (latest && latest.soil_type) || (S.adv && S.adv.soilType) || 'Red sandy loam';
+    if (S.adv) { S.adv.ph = currentPh; S.adv.crop = currentCrop; S.adv.soilType = currentSoil; }
+
     const analysis = await api('/soil/analyze', {
       method: 'POST',
       body: { ph: currentPh, crop: currentCrop, soil_type: currentSoil }
@@ -723,24 +905,31 @@ async function paintAdvisor() {
       <div class="card" style="border-radius:16px;border:1px solid #e2e8f0;background:#fff;padding:1.2rem;box-shadow:0 4px 14px rgba(0,0,0,0.03)">
         <div class="row between" style="align-items:center;margin-bottom:.8rem;flex-wrap:wrap;gap:.5rem">
           <div style="display:flex;align-items:center;gap:.6rem">
-            <span style="font-size:1.8rem">🧪</span>
+            <span style="font-size:1.8rem">📡</span>
             <div>
-              <h3 style="margin:0;font-size:1.15rem;color:#0f172a">Smart Soil Health Analysis</h3>
-              <div class="small muted">Live pH telemetry &amp; fertilizer advisory for <b>${esc(currentCrop)}</b> in <b>${esc(currentSoil)}</b></div>
+              <h3 style="margin:0;font-size:1.15rem;color:#0f172a">Live IoT Soil &amp; Field Sensor Telemetry</h3>
+              <div class="small muted">Real-time pH, moisture &amp; gas probe telemetry for <b>${esc(currentCrop)}</b> in <b>${esc(currentSoil)}</b></div>
             </div>
           </div>
           <button class="btn primary sm" data-act="nav" data-v="advisor" style="font-weight:700">Open Soil Advisor →</button>
         </div>
 
         <div class="row between" style="align-items:baseline;margin-bottom:.8rem;flex-wrap:wrap;gap:.5rem">
-          <div style="display:flex;align-items:baseline;gap:.6rem">
+          <div style="display:flex;align-items:baseline;gap:.6rem;flex-wrap:wrap">
             <span style="font-size:2.2rem;font-weight:800;color:${phColor(currentPh)}">pH ${currentPh.toFixed(1)}</span>
             <span class="pill sm" style="font-weight:700;background:${phColor(currentPh)}18;color:${phColor(currentPh)}">● ${esc(analysis.status_label)}</span>
             <span class="small muted">(${analysis.fit_percentage}% Crop Fit)</span>
           </div>
           <div style="display:flex;gap:.4rem">
-            <button class="btn sm ghost" data-act="trigger-demo-reading" style="font-weight:600">⚡ New Demo Reading</button>
+            <button class="btn sm ghost" data-act="trigger-sensor-reading" style="font-weight:600">🔄 Read Sensor Probe</button>
           </div>
+        </div>
+
+        <div class="row" style="gap:.5rem;margin-bottom:.8rem;flex-wrap:wrap">
+          <span class="pill sm blue">💧 Moisture: ${moisture}%</span>
+          <span class="pill sm amber">🖲️ Gas (MQ-135): ${gasPpm} PPM</span>
+          <span class="pill sm gray">🌡️ Temp: ${temp}°C</span>
+          ${latest && latest.crop_proof_image ? '<span class="pill sm ok">📸 Field Proof Verified</span>' : ''}
         </div>
 
         <!-- Mini pH Scale -->

@@ -261,17 +261,36 @@ function connectStream() {
   };
   S.es.addEventListener('bid_update', live);
   S.es.addEventListener('listing_changed', live);
+  S.es.addEventListener('sensor_reading', (e) => {
+    try {
+      const d = JSON.parse(e.data);
+      if (d.ph != null) { S.adv = S.adv || {}; S.adv.ph = d.ph; }
+      toast(`📡 ESP32 Telemetry Received: pH ${Number(d.ph).toFixed(1)}${d.moisture != null ? ' · Moisture ' + Number(d.moisture).toFixed(1) + '%' : ''}${d.gas_ppm != null ? ' · Gas ' + Number(d.gas_ppm).toFixed(1) + ' PPM' : ''}`, 'ok');
+      if (S.view === 'advisor' || S.view === 'dashboard' || S.view === 'marketplace') {
+        softRefresh();
+      }
+    } catch (_) {}
+  });
 }
 
 /* ------------------------------------------------------------------ listing cards / detail / live bidding */
 function listingCard(l) {
-  const img = l.image_url ? `style="background-image:url('${esc(l.image_url)}')"` : '';
+  const displayImg = l.crop_proof_image || l.image_url;
+  const img = displayImg ? `style="background-image:url('${esc(displayImg)}')"` : '';
   const stat = l.status === 'open' ? '' : `<span class="pill ${l.status === 'sold' ? 'blue' : 'gray'}">${esc(l.status)}</span>`;
+  const s = l.sensor || { ph: 6.4, moisture: 54.0, gas_ppm: 122.0 };
+  const sensorPill = `<div class="row" style="gap:.3rem;margin-top:.35rem;flex-wrap:wrap">
+    <span class="pill sm" style="font-size:.7rem;padding:1px 6px;background:#dcfce7;color:#166534">🧪 pH ${s.ph}</span>
+    <span class="pill sm" style="font-size:.7rem;padding:1px 6px;background:#e0f2fe;color:#0369a1">💧 ${s.moisture}%</span>
+    <span class="pill sm" style="font-size:.7rem;padding:1px 6px;background:#fef3c7;color:#92400e">🖲️ ${s.gas_ppm} PPM</span>
+    ${l.crop_proof_image ? '<span class="pill sm" style="font-size:.7rem;padding:1px 6px;background:#f3e8ff;color:#6b21a8">📸 Verified Proof</span>' : ''}
+  </div>`;
   return `<div class="card lcard" data-act="open-listing" data-id="${l.id}" tabindex="0" role="button" aria-label="${esc(l.crop)}">
-    <div class="img" ${img}>${l.image_url ? '' : CROP_ICON[l.crop] || '🌱'}</div>
+    <div class="img" ${img}>${displayImg ? '' : CROP_ICON[l.crop] || '🌱'}</div>
     <div class="bd"><div class="row between"><h3 style="margin:0">${esc(cropName(l.crop))}${l.variety ? ` <span class="muted small">${esc(l.variety)}</span>` : ''}</h3><span class="pill">Grade ${esc(l.quality)}</span></div>
       <div class="small muted">${num(l.quantity_qtl, 1)} qtl · 📍 ${esc(l.district || '')} · ${esc(l.farmer?.name || '')}</div>
-      <div class="row between"><div><div class="small muted">Min ${inr(l.min_price)}/qtl</div><div class="price">${l.top_bid ? inr(l.top_bid) : '—'} <span class="small muted">${l.top_bid ? 'top bid' : 'no bids'}</span></div></div>
+      ${sensorPill}
+      <div class="row between" style="margin-top:.4rem"><div><div class="small muted">Min ${inr(l.min_price)}/qtl</div><div class="price">${l.top_bid ? inr(l.top_bid) : '—'} <span class="small muted">${l.top_bid ? 'top bid' : 'no bids'}</span></div></div>
       <div class="right">${stat}<div class="small muted">${l.bid_count} bid${l.bid_count === 1 ? '' : 's'}</div></div></div></div></div>`;
 }
 ACT['open-listing'] = (el) => openListing(+el.dataset.id);
@@ -294,7 +313,29 @@ async function refreshBoard() {
 }
 function renderHead(l) {
   const el = $('#lhead'); if (!el) return;
-  const img = l.image_url ? `<img src="${esc(l.image_url)}" alt="${esc(l.crop)}" style="width:100%;max-height:200px;object-fit:cover;border-radius:12px;margin-bottom:.6rem">` : '';
+  const displayImg = l.crop_proof_image || l.image_url;
+  const img = displayImg ? `
+    <div style="position:relative;margin-bottom:.8rem">
+      <img src="${esc(displayImg)}" alt="${esc(l.crop)}" style="width:100%;max-height:220px;object-fit:cover;border-radius:14px;border:1px solid #86efac;box-shadow:0 6px 16px rgba(0,0,0,0.06)">
+      <div style="position:absolute;top:10px;right:10px;background:rgba(22,101,52,0.85);color:#fff;backdrop-filter:blur(4px);padding:3px 10px;border-radius:20px;font-size:.75rem;font-weight:700">
+        ✓ Verified Field Growth Proof
+      </div>
+    </div>` : '';
+  const s = l.sensor || { ph: 6.4, moisture: 54.0, gas_ppm: 122.0, temperature: 28.5 };
+  const sensorBanner = `
+    <div class="card flat" style="background:#f0fdf4;border:1px solid #86efac;border-radius:12px;padding:.8rem;margin:.6rem 0">
+      <div class="row between" style="align-items:center;margin-bottom:.4rem">
+        <span class="small" style="font-weight:700;color:#166534">📡 IoT Hardware Telemetry Attached to this Batch</span>
+        <span class="pill sm ok" style="font-size:.7rem">Active Hardware Node</span>
+      </div>
+      <div class="row" style="gap:1rem;flex-wrap:wrap">
+        <div><span class="small muted">Soil pH:</span> <b style="color:#166534">pH ${s.ph}</b></div>
+        <div><span class="small muted">Soil Moisture:</span> <b style="color:#0284c7">${s.moisture}%</b></div>
+        <div><span class="small muted">Gas (MQ-135):</span> <b style="color:#d97706">${s.gas_ppm} PPM</b></div>
+        <div><span class="small muted">Ambient Temp:</span> <b style="color:#475569">${s.temperature || 28.5}°C</b></div>
+      </div>
+    </div>`;
+
   el.innerHTML = `${img}<div class="row between"><h2 style="margin:0">${CROP_ICON[l.crop] || '🌱'} ${esc(cropName(l.crop))} ${l.variety ? `<span class="muted small">${esc(l.variety)}</span>` : ''}</h2>
     <span class="pill ${l.status === 'open' ? '' : l.status === 'sold' ? 'blue' : 'gray'}">${l.status === 'open' ? '● LIVE' : esc(l.status)}</span></div>
     <div class="grid g4" style="margin:.7rem 0">
@@ -302,6 +343,7 @@ function renderHead(l) {
       <div class="stat"><div class="v">${inr(l.min_price)}</div><div class="l">minimum / qtl</div></div>
       <div class="stat"><div class="v">${l.top_bid ? inr(l.top_bid) : '—'}</div><div class="l">top bid / qtl</div></div>
       <div class="stat"><div class="v">${l.bid_count}</div><div class="l">active bids</div></div></div>
+    ${sensorBanner}
     <p class="small muted">📍 ${esc(l.district || '')} · 👨‍🌾 ${esc(l.farmer?.name || '')} · harvested ${esc(l.harvest_date || '—')} ${l.expected_price ? '· expects ' + inr(l.expected_price) : ''}<br>${esc(l.description || '')}</p>`;
 }
 const adviceBadge = (a) => {

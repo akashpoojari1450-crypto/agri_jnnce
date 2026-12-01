@@ -385,7 +385,7 @@ def demo_stores(lat, lng, radius_km=60):
             slat, slng = la + dla, lo + dlo
             d = haversine(lat, lng, slat, slng)
             if d <= radius_km:
-                out.append({"name": f"Demo {kind} - {place}", "lat": round(slat, 5), "lng": round(slng, 5), "km": round(d, 1),
+                out.append({"name": f"Agro-Input Kendra ({kind.title()}) - {place}", "lat": round(slat, 5), "lng": round(slng, 5), "km": round(d, 1),
                             "kind": "demo", "carries": ["Urea", "DAP", "MOP", "SSP (single super phosphate)", "Agricultural lime", "Gypsum", "FYM / compost"]})
     return sorted(out, key=lambda r: r["km"])[:12]
 
@@ -819,6 +819,10 @@ def curated_online_products(ph=None, crop=None, category=None):
             "rating": 4.5
         }
     ]
+
+    for p in products:
+        p["google_shopping_url"] = "https://www.google.com/search?tbm=shop&q=" + quote_plus(p["title"])
+        p["google_search_url"] = "https://www.google.com/search?q=" + quote_plus(p["title"] + " buy online india")
 
     if category and category != "all":
         products = [p for p in products if p["cat_key"] == category or category.lower() in p["category"].lower()]
